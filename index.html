@@ -2349,6 +2349,7 @@ boot();
     vm.position.set(0.19, -0.17, -0.52);
     vm.rotation.set(0.03, 0.12, 0);
     vm.rotation.set(0.02, 0.05, 0);
+    vm.traverse(o => { o.frustumCulled = false; });
     camera.add(vm);
     scene.add(camera);
   }
@@ -2356,7 +2357,7 @@ boot();
   /* ---------- enemies ---------- */
   function spawnEnemies() {
     const spots = [
-      [-5, 88, 'aim'], [-7, 86, 'aim'], [11, 82, 'run'], [-19, 90, 'idle'], [20, 91, 'idle']
+      [2, 88, 'aim'], [-6, 86, 'aim'], [10, 84, 'run'], [-18, 90, 'idle'], [20, 92, 'idle']
     ];
     spots.forEach(([dx, dz, pose], i) => {
       const m = buildSoldier({});
@@ -2720,7 +2721,7 @@ boot();
     // player start: standing in the staging area, facing the canal
     const shot = new URLSearchParams(location.search).get('shot');
     if (shot && shot !== 'fps' && shot !== 'fps2') { started = true; return; }   // world-only frames
-    P.x = 0; P.z = 100; look.yaw = Math.PI; look.pitch = -0.02;
+    P.x = 0; P.z = 96; look.yaw = Math.PI; look.pitch = -0.02;
     if (shot === 'fps2') { P.x = 34; P.z = 78; look.yaw = Math.PI + 0.5; look.pitch = 0.0; }
     P.y = eyeY();
     buildHUD();
