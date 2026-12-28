@@ -1952,6 +1952,137 @@ const AUDIO = (function () {
 window.AUDIO = AUDIO;
 </script>
 <script>/* ============================================================
+   glb.js — minimal glTF-binary loader for the Trellis models.
+   Handles one or more meshes, POSITION / TEXCOORD_0 / indices,
+   an embedded PNG or JPEG base-colour texture, and computes
+   normals when the file has none. No external loader needed.
+   ============================================================ */
+const GLB = (function () {
+  const cache = {};
+
+  function parseChunks(buf) {
+    const dv = new DataView(buf);
+    let off = 12, json = null, bin = null;
+    while (off + 8 <= dv.byteLength) {
+      const len = dv.getUint32(off, true), type = dv.getUint32(off + 4, true);
+      off += 8;
+      const chunk = new Uint8Array(buf, off, len);
+      off += len;
+      if (type === 0x4E4F534A) json = JSON.parse(new TextDecoder().decode(chunk));
+      else if (type === 0x004E4942) bin = chunk;
+    }
+    return { json, bin };
+  }
+
+  function readAccessor(json, bin, idx) {
+    const acc = json.accessors[idx];
+    const bv = json.bufferViews[acc.bufferView];
+    const compSize = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 }[acc.componentType];
+    const numComp = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[acc.type];
+    const start = bin.byteOffset + (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    const count = acc.count * numComp;
+    let data;
+    if (acc.componentType === 5126) data = new Float32Array(bin.buffer, start, count);
+    else if (acc.componentType === 5125) data = new Uint32Array(bin.buffer, start, count);
+    else if (acc.componentType === 5123) data = new Uint16Array(bin.buffer, start, count);
+    else if (acc.componentType === 5121) data = new Uint8Array(bin.buffer, start, count);
+    else if (acc.componentType === 5122) data = new Int16Array(bin.buffer, start, count);
+    else data = new Float32Array(bin.buffer, start, count);
+    return { data, numComp };
+  }
+
+  async function textureFrom(json, bin, texIndex) {
+    const tex = json.textures[texIndex];
+    const img = json.images[tex.source];
+    const bv = json.bufferViews[img.bufferView];
+    const bytes = new Uint8Array(bin.buffer, bin.byteOffset + (bv.byteOffset || 0), bv.byteLength);
+    const blob = new Blob([bytes], { type: img.mimeType || 'image/jpeg' });
+    const bmp = await createImageBitmap(blob);
+    const t = new T.Texture(bmp);
+    t.flipY = false;
+    t.colorSpace = T.SRGBColorSpace;
+    t.anisotropy = 4;
+    t.needsUpdate = true;
+    return t;
+  }
+
+  function material(json, bin, prim) {
+    const mi = prim.material;
+    const m = (json.materials && json.materials[mi]) || {};
+    const pbr = m.pbrMetallicRoughness || {};
+    const mat = new T.MeshStandardMaterial({
+      color: new T.Color().fromArray(pbr.baseColorFactor || [1, 1, 1, 1]),
+      metalness: pbr.metallicFactor != null ? pbr.metallicFactor : 0.15,
+      roughness: pbr.roughnessFactor != null ? pbr.roughnessFactor : 0.85,
+      side: T.DoubleSide
+    });
+    if (pbr.baseColorTexture) {
+      const p = textureFrom(json, bin, pbr.baseColorTexture.index);
+      mat.userData.texPromise = p.then(t => { mat.map = t; mat.needsUpdate = true; return t; });
+    }
+    return mat;
+  }
+
+  async function load(url) {
+    if (cache[url]) return cache[url];
+    cache[url] = (async () => {
+      const res = await fetch(url, { cache: 'force-cache' });
+      if (!res.ok) throw new Error('glb ' + res.status + ' ' + url);
+      const buf = await res.arrayBuffer();
+      const { json, bin } = parseChunks(buf);
+      const root = new T.Group();
+      const texPromises = [];
+      (json.meshes || []).forEach(mesh => {
+        mesh.primitives.forEach(prim => {
+          const g = new T.BufferGeometry();
+          const pos = readAccessor(json, bin, prim.attributes.POSITION);
+          g.setAttribute('position', new T.BufferAttribute(pos.data, 3));
+          if (prim.attributes.TEXCOORD_0) {
+            const uv = readAccessor(json, bin, prim.attributes.TEXCOORD_0);
+            g.setAttribute('uv', new T.BufferAttribute(uv.data, 2));
+          }
+          if (prim.indices != null) {
+            const ind = readAccessor(json, bin, prim.indices);
+            g.setIndex(new T.BufferAttribute(ind.data, 1));
+          }
+          if (!prim.attributes.NORMAL) g.computeVertexNormals();
+          const mat = material(json, bin, prim);
+          if (mat.userData.texPromise) texPromises.push(mat.userData.texPromise);
+          const m = new T.Mesh(g, mat);
+          m.castShadow = true;
+          m.receiveShadow = true;
+          root.add(m);
+        });
+      });
+      // centre on the origin and record the natural size
+      const box = new T.Box3().setFromObject(root);
+      const size = box.getSize(new T.Vector3());
+      const center = box.getCenter(new T.Vector3());
+      root.children.forEach(c => c.position.sub(center));
+      const wrap = new T.Group();
+      wrap.add(root);
+      wrap.userData.size = size;
+      await Promise.all(texPromises).catch(() => {});
+      return wrap;
+    })();
+    return cache[url];
+  }
+
+  // place a loaded model: scale so its longest axis is `len`, then orient it
+  function fit(wrap, len) {
+    const s = wrap.userData.size || new T.Vector3(1, 1, 1);
+    const m = Math.max(s.x, s.y, s.z) || 1;
+    const k = len / m;
+    wrap.scale.setScalar(k);
+    wrap.userData.fit = k;
+    return wrap;
+  }
+
+  return { load, fit, cache };
+})();
+window.GLB = GLB;
+</script>
+<script>/* ============================================================
    veg.js — green mountain world dressing: trees with LOD + billboards,
    rocks, grass tufts, dirt-track props. Instanced for draw-call budget.
    ============================================================ */
@@ -2197,6 +2328,17 @@ function placeMilitary(style, q) {
     tk.position.set(x, terrainHeight(x, z), z);
     tk.rotation.y = ry;
     scene.add(tk);
+    if (typeof GLB !== 'undefined') {
+      GLB.load('models/tank.glb').then(w => {
+        if (!w) return;
+        const g = w.clone();
+        GLB.fit(g, 9.2);
+        g.rotation.y = ry + Math.PI / 2;
+        g.position.set(x, terrainHeight(x, z) + 1.05, z);
+        scene.remove(tk);
+        scene.add(g);
+      }).catch(() => {});
+    }
   });
   const apc = buildAPC(MAT.paintEgypt);
   apc.position.set(-64, terrainHeight(-64, 104), 104);
@@ -2480,6 +2622,7 @@ function build() {
   const PRESETS = {
     aerial: [[-60, 1000, 470], Math.PI - 0.02, -0.42],
     ground: [[30, 190, 6.0], 2.58, -0.10],
+    models: [[2, 116, 2.3], Math.PI, -0.045],
     track: [[70, 190, 1.8], Math.PI - 0.10, -0.01],
     peak: [[-40, 470, 210], Math.PI + 0.10, -0.22]
   };
@@ -2632,7 +2775,23 @@ boot();
   const E = [];
   const tracers = [];
   const puffs = [];
-  let vm = null, muzzle = null, flashSprite = null, hud = null;
+  let vm = null, muzzle = null, flashSprite = null, hud = null, placeholderGun = null;
+  const GLBP = { m4: null, soldier: null, tank: null, rpg: null };
+  function modelBase() {
+    try {
+      const q = (typeof STATE !== 'undefined' && STATE.quality) || 'HIGH';
+      return 'models/';
+    } catch (e) { return 'models/'; }
+  }
+  function loadModels() {
+    if (typeof GLB === 'undefined') return;
+    const b = modelBase();
+    GLBP.m4 = GLB.load(b + 'm4.glb').catch(() => null);
+    GLBP.soldier = GLB.load(b + 'soldier_enemy.glb').catch(() => null);
+    GLBP.tank = GLB.load(b + 'tank.glb').catch(() => null);
+    GLBP.rpg = GLB.load(b + 'rpg7.glb').catch(() => null);
+    window.__GLBP = GLBP;
+  }
   let started = false, freeFly = false;
   const tmpV = new T.Vector3(), tmpV2 = new T.Vector3();
 
@@ -2708,6 +2867,18 @@ boot();
     gun.position.set(0, 0.03, -0.08);
     gun.rotation.y = Math.PI;          // barrel points away from the eye
     vm.add(gun);
+    placeholderGun = gun;
+    if (GLBP.m4) GLBP.m4.then(w => {
+      if (!w) return;
+      const g = w.clone();
+      GLB.fit(g, 0.62);
+      g.rotation.y = Math.PI;
+      g.position.set(0, -0.02, 0.12);
+      g.traverse(o => { o.frustumCulled = false; });
+      if (placeholderGun && placeholderGun.parent) placeholderGun.parent.remove(placeholderGun);
+      vm.add(g);
+      vm.userData.glb = g;
+    });
     // gloved hands
     const glove = new T.MeshStandardMaterial({ color: 0x2b2a24, roughness: 0.85, metalness: 0.05 });
     const handR = box(0.07, 0.09, 0.11, glove, 0, -0.07, -0.10);
@@ -2728,8 +2899,8 @@ boot();
     muzzle = new T.Object3D();
     muzzle.position.set(0, 0.015, 0.7);
     vm.add(muzzle);
-    vm.position.set(0.19, -0.17, -0.52);
-    vm.rotation.set(0.03, 0.12, 0);
+    vm.position.set(0.15, -0.21, -0.72);
+    vm.rotation.set(0.02, 0.06, 0);
     vm.rotation.set(0.02, 0.05, 0);
     vm.traverse(o => { o.frustumCulled = false; });
     camera.add(vm);
@@ -2753,7 +2924,18 @@ boot();
       gun.position.set(0.16, 1.15, 0.16);
       gun.rotation.set(0, 0, 0);
       m.add(gun);
-      E.push({ mesh: m, hp: 60, state: 'idle', t: 0, cool: 0, fireT: rand(0.4, 1.4), speed: rand(2.6, 3.6), dead: false, yaw: 0 });
+      const e = { mesh: m, hp: 60, state: 'idle', t: 0, cool: 0, fireT: rand(0.4, 1.4), speed: rand(2.6, 3.6), dead: false, yaw: 0, glb: false, phase: rand(0, 6.28) };
+      E.push(e);
+      if (GLBP.soldier) GLBP.soldier.then(w => {
+        if (!w || e.dead) return;
+        const g = w.clone();
+        GLB.fit(g, 1.82);
+        g.position.copy(m.position); g.position.y += 0.91;
+        g.rotation.y = m.rotation.y;
+        scene.remove(m);
+        scene.add(g);
+        e.mesh = g; e.glb = true;
+      });
     });
   }
 
@@ -2872,6 +3054,7 @@ boot();
     e.dead = true;
     e.state = 'dead';
     e.mesh.rotation.z = 1.45;
+    if (e.glb) e.mesh.position.y = terrainHeight(e.mesh.position.x, e.mesh.position.z) + 0.3;
     e.mesh.position.y = terrainHeight(e.mesh.position.x, e.mesh.position.z) + 0.28;
     if (hud) hud.foeN.textContent = aliveEnemies();
   }
@@ -3007,13 +3190,13 @@ boot();
     if (!vm) return;
     const bobX = Math.sin(P.bob) * 0.016 * P.bobAmt;
     const bobY = Math.abs(Math.cos(P.bob)) * 0.014 * P.bobAmt;
-    const hipX = 0.19, hipY = -0.17, hipZ = -0.52;
-    const adsX = 0.0, adsY = -0.085, adsZ = -0.46;
+    const hipX = 0.15, hipY = -0.21, hipZ = -0.72;
+    const adsX = 0.0, adsY = -0.10, adsZ = -0.55;
     vm.position.x = (hipX + (adsX - hipX) * W.ads) + bobX + W.swayX * 0.35;
     vm.position.y = (hipY + (adsY - hipY) * W.ads) - bobY + W.swayY * 0.3 + W.kick * 0.012;
     vm.position.z = (hipZ + (adsZ - hipZ) * W.ads) + W.kick * 0.05;
     vm.rotation.x = 0.02 + W.recoil * 0.5 + W.kick * 0.05;
-    vm.rotation.y = 0.12 * (1 - W.ads) + W.swayX * 1.2;
+    vm.rotation.y = 0.06 * (1 - W.ads) + W.swayX * 1.2;
     vm.rotation.z = -W.swayY * 0.8;
     if (flashSprite) {
       flashSprite.material.opacity = W.flashT > 0 ? 0.95 : 0;
@@ -3035,20 +3218,27 @@ boot();
         let diff = ((want - e.mesh.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
         e.mesh.rotation.y += diff * Math.min(1, dt * 4);
       };
+      if (e.glb) {
+        const spd = e.state === 'approach' ? 1 : 0;
+        e.phase += dt * (spd ? 7 : 1.2);
+        e.mesh.position.y = terrainHeight(e.mesh.position.x, e.mesh.position.z) + 0.91 + (spd ? Math.abs(Math.sin(e.phase)) * 0.05 : Math.sin(e.phase) * 0.012);
+        e.mesh.rotation.z = spd ? Math.sin(e.phase) * 0.05 : 0;
+        e.mesh.rotation.x = spd ? 0.06 : 0;
+      }
       if (e.state === 'idle') {
         facePlayer();
-        if (d < 70) { e.state = 'spot'; e.t = 0; poseSoldier(e.mesh, 'aim'); }
+        if (d < 70) { e.state = 'spot'; e.t = 0; if (!e.glb) poseSoldier(e.mesh, 'aim'); }
       } else if (e.state === 'spot') {
         facePlayer();
         if (e.t > 0.7) e.state = d > 26 ? 'approach' : 'shoot';
       } else if (e.state === 'approach') {
         facePlayer();
-        poseSoldier(e.mesh, 'run');
+        if (!e.glb) poseSoldier(e.mesh, 'run');
         const dir = new T.Vector3(P.x - ep.x, 0, P.z - ep.z).normalize();
         const nx = ep.x + dir.x * e.speed * dt, nz = ep.z + dir.z * e.speed * dt;
         if (terrainHeight(nx, nz) > -1.2) { ep.x = nx; ep.z = nz; }
         ep.y = terrainHeight(ep.x, ep.z);
-        if (d < 24) { e.state = 'shoot'; e.t = 0; poseSoldier(e.mesh, 'aim'); }
+        if (d < 24) { e.state = 'shoot'; e.t = 0; if (!e.glb) poseSoldier(e.mesh, 'aim'); }
       } else if (e.state === 'shoot') {
         facePlayer();
         e.fireT -= dt;
@@ -3121,6 +3311,7 @@ boot();
     P.x = 0; P.z = 96; look.yaw = Math.PI; look.pitch = -0.02;
     if (shot === 'fps2') { P.x = 34; P.z = 78; look.yaw = Math.PI + 0.5; look.pitch = 0.0; }
     P.y = eyeY();
+    loadModels();
     buildHUD();
     buildViewModel();
     spawnEnemies();
