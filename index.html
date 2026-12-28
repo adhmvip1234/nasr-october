@@ -2777,6 +2777,8 @@ boot();
   const puffs = [];
   let vm = null, muzzle = null, flashSprite = null, hud = null, placeholderGun = null;
   const GLBP = { m4: null, soldier: null, tank: null, rpg: null };
+  const Q = new URLSearchParams(location.search);
+  const QN = (k, d) => (Q.has(k) ? parseFloat(Q.get(k)) : d);
   function modelBase() {
     try {
       const q = (typeof STATE !== 'undefined' && STATE.quality) || 'HIGH';
@@ -2868,13 +2870,11 @@ boot();
     gun.rotation.y = Math.PI;          // barrel points away from the eye
     vm.add(gun);
     placeholderGun = gun;
-    const Q = new URLSearchParams(location.search);
-    const QN = (k, d) => (Q.has(k) ? parseFloat(Q.get(k)) : d);
     if (GLBP.m4) GLBP.m4.then(w => {
       if (!w) return;
       const g = w.clone();
-      GLB.fit(g, QN('gs', 0.60));
-      g.rotation.set(QN('grx', 0) * Math.PI / 180, QN('gry', 90) * Math.PI / 180, QN('grz', 0) * Math.PI / 180);
+      GLB.fit(g, QN('gs', 0.52));
+      g.rotation.set(QN('grx', 0) * Math.PI / 180, QN('gry', 180) * Math.PI / 180, QN('grz', 0) * Math.PI / 180);
       g.position.set(QN('gox', 0), QN('goy', 0), QN('goz', 0));
       g.traverse(o => { o.frustumCulled = false; });
       if (placeholderGun && placeholderGun.parent) placeholderGun.parent.remove(placeholderGun);
@@ -2897,8 +2897,10 @@ boot();
       const yAxis = new T.Vector3(0, 1, 0), rotY = g.rotation.y, sc = g.scale.x;
       const at = (lx, ly, lz) => new T.Vector3(lx, ly, lz).applyAxisAngle(yAxis, rotY).multiplyScalar(sc).add(g.position);
       const grip = at(-0.075, -0.085, 0.02), guard = at(0.19, -0.035, -0.01);
-      vm.add(limb(skin, grip.clone().add(new T.Vector3(-0.02, 0.03, 0.02)), grip.clone().add(new T.Vector3(0.02, -0.02, 0.03)), 0.085, 1.1));
-      vm.add(limb(sleeveM, grip.clone().add(new T.Vector3(0.02, -0.02, 0.03)), grip.clone().add(new T.Vector3(QN('rax', 0.26), QN('ray', -0.24), QN('raz', 0.20))), 0.075, 0.95));
+      if (Q.has('rarm')) {
+        vm.add(limb(skin, grip.clone().add(new T.Vector3(-0.02, 0.03, 0.02)), grip.clone().add(new T.Vector3(0.02, -0.02, 0.03)), 0.085, 1.1));
+        vm.add(limb(sleeveM, grip.clone().add(new T.Vector3(0.02, -0.02, 0.03)), grip.clone().add(new T.Vector3(QN('rax', 0.26), QN('ray', -0.24), QN('raz', 0.20))), 0.075, 0.95));
+      }
       if (Q.has('larm')) {
         vm.add(limb(skin, guard.clone().add(new T.Vector3(-0.02, 0.025, 0.01)), guard.clone().add(new T.Vector3(0.02, -0.015, 0.02)), 0.08, 1.1));
         vm.add(limb(sleeveM, guard.clone().add(new T.Vector3(0.02, -0.015, 0.02)), guard.clone().add(new T.Vector3(QN('lax', 0.16), QN('lay', -0.30), QN('laz', 0.34))), 0.09, 0.95));
@@ -2924,8 +2926,8 @@ boot();
     muzzle = new T.Object3D();
     muzzle.position.set(0, 0.015, 0.7);
     vm.add(muzzle);
-    vm.position.set(0.10 + 0.058 * camera.aspect, -0.15, -0.62);
-    vm.rotation.set(0.015, -0.045, 0);
+    vm.position.set(0.10 + 0.040 * camera.aspect, -0.215, -0.78);
+    vm.rotation.set(0.02, 0.06, 0);
     vm.traverse(o => { o.frustumCulled = false; });
     camera.add(vm);
     scene.add(camera);
@@ -3214,13 +3216,13 @@ boot();
     if (!vm) return;
     const bobX = Math.sin(P.bob) * 0.016 * P.bobAmt;
     const bobY = Math.abs(Math.cos(P.bob)) * 0.014 * P.bobAmt;
-    const hipX = 0.10 + 0.058 * camera.aspect, hipY = -0.15, hipZ = -0.62;
-    const adsX = 0.0, adsY = -0.085, adsZ = -0.48;
+    const hipX = QN('hx', 0.10 + 0.040 * camera.aspect), hipY = QN('hy', -0.215), hipZ = QN('hz', -0.78);
+    const adsX = 0.0, adsY = -0.105, adsZ = -0.62;
     vm.position.x = (hipX + (adsX - hipX) * W.ads) + bobX + W.swayX * 0.35;
     vm.position.y = (hipY + (adsY - hipY) * W.ads) - bobY + W.swayY * 0.3 + W.kick * 0.012;
     vm.position.z = (hipZ + (adsZ - hipZ) * W.ads) + W.kick * 0.05;
     vm.rotation.x = 0.015 + W.recoil * 0.5 + W.kick * 0.05;
-    vm.rotation.y = -0.045 * (1 - W.ads) + W.swayX * 1.2;
+    vm.rotation.y = 0.06 * (1 - W.ads) + W.swayX * 1.2;
     vm.rotation.z = -W.swayY * 0.8;
     if (flashSprite) {
       flashSprite.material.opacity = W.flashT > 0 ? 0.95 : 0;
