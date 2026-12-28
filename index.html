@@ -378,6 +378,54 @@ function sprite(mat, scale, x, y, z) {
   s.position.set(x, y, z);
   return s;
 }
+
+/* ---------- procedural building facade ---------- */
+let _facadeCache = null;
+function facadeTexture() {
+  if (_facadeCache) return _facadeCache;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#b9ad97'; x.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1100; i++) {
+    x.fillStyle = 'rgba(' + (118 + Math.random() * 70 | 0) + ',' + (108 + Math.random() * 60 | 0) + ',' + (92 + Math.random() * 52 | 0) + ',0.13)';
+    x.fillRect(Math.random() * 256, Math.random() * 256, 4 + Math.random() * 24, 3 + Math.random() * 16);
+  }
+  const cols = 4, rows = 4, cw = 256 / cols, ch = 256 / rows;
+  for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) {
+    const wx = k * cw + cw * 0.22, wy = r * ch + ch * 0.16, ww = cw * 0.56, wh = ch * 0.46;
+    x.fillStyle = '#8b8271'; x.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+    const g = x.createLinearGradient(wx, wy, wx + ww, wy + wh);
+    g.addColorStop(0, '#2a3135'); g.addColorStop(0.45, '#4b585e'); g.addColorStop(1, '#212729');
+    x.fillStyle = g; x.fillRect(wx, wy, ww, wh);
+    x.fillStyle = '#7c7466'; x.fillRect(wx + ww / 2 - 1, wy, 2, wh);
+    if (Math.random() < 0.45) { x.fillStyle = '#6d6857'; x.fillRect(wx - ww * 0.24, wy, ww * 0.19, wh); x.fillRect(wx + ww + ww * 0.05, wy, ww * 0.19, wh); }
+    if (Math.random() < 0.45) {
+      x.fillStyle = '#9c927d'; x.fillRect(wx - 7, wy + wh + 3, ww + 14, 4);
+      x.fillStyle = 'rgba(66,62,54,0.85)';
+      for (let b = 0; b < 7; b++) x.fillRect(wx - 6 + b * ((ww + 12) / 7), wy + wh - 9, 1.7, 11);
+    }
+    if (Math.random() < 0.3) { x.fillStyle = '#8e8c86'; x.fillRect(wx + ww * 0.28, wy + wh + 8, 13, 9); }
+  }
+  for (let i = 0; i < 60; i++) {
+    x.fillStyle = 'rgba(58,50,40,' + (0.05 + Math.random() * 0.11).toFixed(3) + ')';
+    x.fillRect(Math.random() * 256, 0, 1 + Math.random() * 6, 40 + Math.random() * 190);
+  }
+  const t = new T.CanvasTexture(c);
+  t.wrapS = t.wrapT = T.RepeatWrapping;
+  t.colorSpace = T.SRGBColorSpace;
+  t.anisotropy = 4;
+  _facadeCache = t;
+  return t;
+}
+function facadeMat(w, h) {
+  const m = MAT.concreteProp.clone();
+  m.color = new T.Color(0xcfc3ab);
+  m.map = facadeTexture().clone();
+  m.map.needsUpdate = true;
+  m.map.wrapS = m.map.wrapT = T.RepeatWrapping;
+  m.map.repeat.set(Math.max(1, Math.round(w / 8)), Math.max(1, Math.round(h / 8)));
+  return m;
+}
 </script>
 <script>/* ============================================================
    models.js — vehicles (v2, corrected proportions)
@@ -1077,9 +1125,18 @@ function buildBunker() {
   g.add(b);
   const roof = box(11.6, 0.35, 7.6, MAT.concreteDark, 0, 3.35, 0);
   g.add(roof);
-  // firing slits
+  // earth berm pushed up around the blockhouse
+  for (let i = 0; i < 16; i++) {
+    const a = i / 16 * Math.PI * 2;
+    const m = sphere(rand(2.4, 3.6), MAT.sandProp, 8);
+    m.scale.set(1, 0.55, 1);
+    m.position.set(Math.cos(a) * rand(8.5, 10.5), 0.4, Math.sin(a) * rand(6.5, 8.5) - 1);
+    g.add(m);
+  }
+  // firing slits with concrete lintels
   for (let i = 0; i < 5; i++) {
-    g.add(box(1.1, 0.42, 0.2, MAT.darkSteel, -4 + i * 2, 2.5, 3.5));
+    g.add(box(1.15, 0.5, 0.28, MAT.darkSteel, -4 + i * 2, 2.35, 3.55));
+    g.add(box(1.45, 0.22, 0.34, MAT.concreteDark, -4 + i * 2, 2.72, 3.56));
   }
   g.add(box(0.9, 2.1, 0.2, MAT.darkSteel, 3.2, 1.15, 3.5));
   // tower
@@ -1166,17 +1223,37 @@ function buildPontoonBridge(span, width) {
 
 function buildCityBlock(w, h, d, mat) {
   const g = new T.Group();
-  const b = box(w, h, d, mat || MAT.concrete, 0, h / 2, 0);
+  const fm = facadeMat(Math.max(w, d), h);
+  const b = box(w, h, d, fm, 0, h / 2, 0);
   g.add(b);
-  g.add(box(w + 0.4, 0.4, d + 0.4, MAT.concreteDark, 0, h + 0.15, 0));
-  // window grid
-  const rows = Math.max(2, Math.floor(h / 3));
-  const cols = Math.max(2, Math.floor(w / 2.4));
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const win = box(0.9, 1.2, 0.12, MAT.darkSteel, -w / 2 + (c + 0.5) * (w / cols), 1.6 + r * (h / rows), d / 2 + 0.02);
-      g.add(win);
+  g.add(box(w + 0.6, 0.5, d + 0.6, MAT.concreteDark, 0, h + 0.2, 0));
+  // balcony slabs and rails on the front face
+  const floors = Math.max(2, Math.floor(h / 3.2));
+  for (let f = 1; f < floors; f++) {
+    if (Math.random() < 0.55) {
+      const y = f * (h / floors);
+      g.add(box(w * 0.82, 0.22, 1.1, MAT.concreteDark, rand(-w * 0.06, w * 0.06), y, d / 2 + 0.5));
+      g.add(box(w * 0.82, 0.7, 0.08, MAT.darkSteel, 0, y + 0.45, d / 2 + 1.02));
     }
+  }
+  // roof clutter: parapet, water tanks, AC units, stair box
+  g.add(box(w, 0.7, 0.3, MAT.concreteDark, 0, h + 0.75, d / 2 - 0.15));
+  g.add(box(w, 0.7, 0.3, MAT.concreteDark, 0, h + 0.75, -d / 2 + 0.15));
+  g.add(box(0.3, 0.7, d, MAT.concreteDark, w / 2 - 0.15, h + 0.75, 0));
+  g.add(box(0.3, 0.7, d, MAT.concreteDark, -w / 2 + 0.15, h + 0.75, 0));
+  const nClutter = 2 + Math.floor(Math.random() * 4);
+  for (let i = 0; i < nClutter; i++) {
+    const cx = rand(-w / 2 + 1.5, w / 2 - 1.5), cz = rand(-d / 2 + 1.5, d / 2 - 1.5);
+    if (Math.random() < 0.45) {
+      g.add(cyl(0.9, 1.0, 1.6, 10, MAT.steel, cx, h + 1.3, cz));
+    } else {
+      g.add(box(rand(1.2, 2.4), rand(0.8, 1.6), rand(1.2, 2.2), MAT.concreteDark, cx, h + 1.0, cz));
+    }
+  }
+  // battle damage: a blown-out corner and a scorched patch
+  if (Math.random() < 0.4) {
+    const s2 = rand(1.6, 3.2);
+    g.add(box(s2, s2, s2, MAT.darkSteel, w / 2 - s2 / 2, h - s2 / 2, d / 2 - s2 / 2));
   }
   return g;
 }
@@ -1282,31 +1359,39 @@ function terrainHeight(x, z) {
   h = h * (1 - road * 0.88) + 8.9 * (road * 0.88);
   // distant mountains
   const r = Math.sqrt(x * x + z * z * 1.6);
-  if (r > 520) {
-    const t = (r - 520) / 300;
-    h += t * t * 90 * (0.55 + fbm(x * 0.004, z * 0.004, 4));
+  if (r > 880) {
+    const t = (r - 880) / 420;
+    const ang = Math.atan2(z, x);
+    const ridge = 0.35 + 0.65 * Math.abs(Math.sin(ang * 3.1 + fbm(x * 0.002, z * 0.002, 3) * 4.2));
+    h += t * t * 165 * ridge * (0.65 + fbm(x * 0.003, z * 0.003, 4) * 0.7);
   }
   return h;
 }
 
-function buildTerrain(style) {
-  const seg = style.cartoon ? 110 : 190;
-  const size = style.cartoon ? 1500 : 1600;
+function buildTerrain(style, segOverride, sizeOverride) {
+  const seg = segOverride || (style.cartoon ? 110 : 200);
+  const size = sizeOverride || (style.cartoon ? 1500 : 2400);
   const g = new T.PlaneGeometry(size, size, seg, seg);
   g.rotateX(-Math.PI / 2);
   const pos = g.attributes.position;
   const colors = [];
-  const c1 = new T.Color(style.cartoon ? 0xE9C98C : 0xC2A173);
-  const c2 = new T.Color(style.cartoon ? 0xD9AE6C : 0xA98A5E);
-  const c3 = new T.Color(style.cartoon ? 0xF2DCA6 : 0xD8BC8A);
+  const c1 = new T.Color(style.cartoon ? 0xE9C98C : 0xC7A473);
+  const c2 = new T.Color(style.cartoon ? 0xD9AE6C : 0x9C7C4F);
+  const c3 = new T.Color(style.cartoon ? 0xF2DCA6 : 0xE0C695);
+  const c4 = new T.Color(style.cartoon ? 0xE0BE85 : 0x8A7355);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const y = terrainHeight(x, z);
     pos.setY(i, y);
     const n = fbm(x * 0.05, z * 0.05, 2);
-    const c = c1.clone().lerp(c2, n);
-    if (y > 22) c.lerp(c3, Math.min(1, (y - 22) / 40));
-    if (y < 0.5) c.lerp(new T.Color(style.cartoon ? 0xBFD9C9 : 0x6E6A55), 0.55);
+    const patch = fbm(x * 0.011 + 40, z * 0.011 - 17, 3);
+    const grit = fbm(x * 0.21, z * 0.21, 2);
+    const c = c1.clone().lerp(c2, n * 0.75 + patch * 0.45);
+    c.lerp(c4, Math.max(0, patch - 0.52) * 1.5);
+    if (y > 16) c.lerp(c3, Math.min(1, (y - 16) / 34) * (0.55 + grit * 0.5));
+    c.lerp(c2, grit * 0.22);
+    if (y < 1.5) c.lerp(new T.Color(style.cartoon ? 0xBFD9C9 : 0x6A6650), 0.6);
+    if (y > 90) c.lerp(new T.Color(style.cartoon ? 0xDCC79A : 0xA79880), Math.min(1, (y - 90) / 120) * 0.7);
     colors.push(c.r, c.g, c.b);
   }
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
@@ -1317,7 +1402,7 @@ function buildTerrain(style) {
   } else {
     mat = new T.MeshStandardMaterial(Object.assign({
       vertexColors: true, roughness: 0.95, metalness: 0.02
-    }, tex('sand', 120, 120)));
+    }, tex('sand', 70, 70)));
     mat.normalScale = new T.Vector2(0.8, 0.8);
   }
   const mesh = new T.Mesh(g, mat);
@@ -1461,6 +1546,36 @@ function buildLighting(scene, style, preset) {
   scene.add(fill);
   scene.fog = new T.FogExp2(new T.Color(p.fog), p.fogD * (style.cartoon ? 0.55 : 1));
   return { sun, hemi, fill, preset: p };
+}
+
+/* ---------- distant mountain silhouettes ---------- */
+function buildMountains(style) {
+  const g = new T.Group();
+  const tone = style.cartoon ? 0xC9B183 : 0xA08A6C;
+  for (let i = 0; i < 46; i++) {
+    const a = i / 46 * Math.PI * 2 + rand(-0.05, 0.05);
+    const rad = rand(1000, 1340);
+    const x = Math.cos(a) * rad, z = Math.sin(a) * rad * 0.85;
+    const hgt = rand(70, 210) * (0.7 + 0.6 * Math.abs(Math.sin(a * 2.7)));
+    const rr = rand(130, 320);
+    const geo = new T.ConeGeometry(rr, hgt, rand(6, 9) | 0, 2);
+    const pos = geo.attributes.position;
+    for (let k = 0; k < pos.count; k++) {
+      const vx = pos.getX(k), vy = pos.getY(k), vz = pos.getZ(k);
+      if (vy < hgt / 2 - 1) {
+        pos.setX(k, vx * (1 + fbm(vx * 0.02, vz * 0.02, 2) * 0.22));
+        pos.setZ(k, vz * (1 + fbm(vx * 0.02 + 9, vz * 0.02, 2) * 0.22));
+      }
+    }
+    geo.computeVertexNormals();
+    const col = new T.Color(tone).offsetHSL(0, rand(-0.03, 0.03), rand(-0.05, 0.06));
+    const m = new T.Mesh(geo, new T.MeshStandardMaterial({ color: col, roughness: 1.0, metalness: 0.0 }));
+    m.position.set(x, terrainHeight(x, z) - hgt * 0.18, z);
+    m.rotation.y = rand(0, 6.28);
+    m.scale.set(rand(0.8, 1.5), 1, rand(0.8, 1.4));
+    g.add(m);
+  }
+  return g;
 }
 </script>
 <script>/* ============================================================
@@ -1655,6 +1770,23 @@ function scatter(scene, style, q) {
   art.position.set(74, terrainHeight(74, 100), 100);
   art.rotation.y = Math.PI + 0.2;
   scene.add(art);
+  for (let i = 0; i < N(40); i++) {
+    const x = rand(-90, 110), z = rand(76, 106);
+    const r = rand(0.4, 1.5);
+    const rock = new T.Mesh(new T.DodecahedronGeometry(r, 0), MAT.rock);
+    rock.position.set(x, terrainHeight(x, z) - r * 0.3, z);
+    rock.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
+    rock.castShadow = true; rock.receiveShadow = true;
+    scene.add(rock);
+  }
+  for (let i = 0; i < N(26); i++) {
+    const x = rand(-90, 110), z = rand(76, 106);
+    const b = new T.Mesh(new T.SphereGeometry(rand(0.3, 0.8), 6, 5), MAT.leaf);
+    b.position.set(x, terrainHeight(x, z) + 0.15, z);
+    b.scale.y = 0.55;
+    b.castShadow = true;
+    scene.add(b);
+  }
   // pontoon bridge across the canal
   const bridge = buildPontoonBridge(112, 8.5);
   bridge.position.set(0, WORLD.waterY + 0.05, 0);
@@ -1687,7 +1819,7 @@ function build() {
   scene.environment = ENV_MAP;
   const style = { cartoon: false, name: 'realistic' };
   const q = QUALITY[STATE.quality];
-  const terrain = buildTerrain(style);
+  const terrain = buildTerrain(style, Math.max(150, q.seg), 2400);
   scene.add(terrain);
   const water = new T.Mesh(new T.PlaneGeometry(2400, WORLD.canalHalfWidth * 2 - 2, 1, 1), waterMaterialStandard(style));
   water.rotation.x = -Math.PI / 2;
@@ -1704,8 +1836,16 @@ function build() {
     sunRef.shadow.mapSize.set(q.shadow, q.shadow);
   }
   scatter(scene, style, q);
-  camPos.set(-26, terrainHeight(-26, 205) + 62, 205);
-  look.yaw = Math.PI - 0.02; look.pitch = -0.30;
+  const PRESETS = {
+    aerial: [[-26, 205, 62], Math.PI - 0.02, -0.30],
+    staging: [[-71, 84, 2.0], 1.10, -0.02],
+    bridge: [[9, 48, 3.2], Math.PI - 0.08, -0.03],
+    forts: [[-6, 44, 4.0], Math.PI + 0.05, -0.02]
+  };
+  const shot = new URLSearchParams(location.search).get('shot') || 'aerial';
+  const pr = PRESETS[shot] || PRESETS.aerial;
+  camPos.set(pr[0][0], terrainHeight(pr[0][0], pr[0][1]) + pr[0][2], pr[0][1]);
+  look.yaw = pr[1]; look.pitch = pr[2];
 }
 
 /* ---------- controls ---------- */
