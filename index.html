@@ -2741,8 +2741,13 @@ boot();
     }
   }
 
-  if (document.readyState === 'complete' || document.readyState === 'interactive') setTimeout(start, 60);
-  else addEventListener('DOMContentLoaded', () => setTimeout(start, 60));
+  // wait for the world build to finish: materials, sprites and the camera must exist
+  let tries = 0;
+  (function waitReady() {
+    if (window.__ready) { try { start(); } catch (e) { console.error('FPS start failed', e); } return; }
+    if (++tries > 600) return;
+    setTimeout(waitReady, 120);
+  })();
 })();
 </script>
 </body>
