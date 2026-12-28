@@ -1570,6 +1570,388 @@ function buildMountains(style) {
 }
 </script>
 <script>/* ============================================================
+   audio.js — procedural WebAudio for نصر أكتوبر.
+   No files, no downloads: every sound is synthesised at runtime,
+   so it adds zero bytes to the page and starts instantly on a phone.
+   ============================================================ */
+const AUDIO = (function () {
+  const A = {
+    ctx: null, master: null, out: null, enabled: true, volume: 0.85,
+    voices: 0, maxVoices: 22, loops: {}, amb: null, ready: false
+  };
+
+  /* ---------- core ---------- */
+  function dest() { return A.out || A.master; }
+
+  function noiseBuffer(c) {
+    if (c.__nb) return c.__nb;
+    const len = Math.floor(c.sampleRate * 2);
+    const b = c.createBuffer(1, len, c.sampleRate);
+    const d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    c.__nb = b;
+    return b;
+  }
+  function nz(c, t0, dur) {
+    const s = c.createBufferSource();
+    s.buffer = noiseBuffer(c);
+    s.loop = true;
+    s.start(t0, Math.random() * 1.5);
+    s.stop(t0 + dur + 0.02);
+    return s;
+  }
+  function gain(c, v) { const g = c.createGain(); g.gain.value = v; return g; }
+  function filt(c, type, f, Q) { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; if (Q != null) b.Q.value = Q; return b; }
+  function pan(c, p) {
+    if (!c.createStereoPanner) return gain(c, 1);
+    const s = c.createStereoPanner(); s.pan.value = Math.max(-1, Math.min(1, p || 0)); return s;
+  }
+  function env(g, t0, peak, attack, decay) {
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t0 + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
+  }
+  function budget(cost) {
+    if (!A.enabled) return false;
+    if (A.out) return true;                 // offline render: no cap, no state check
+    if (!A.ctx || A.ctx.state === 'suspended') return false;
+    if (A.voices + cost > A.maxVoices) return false;
+    A.voices += cost;
+    setTimeout(() => { A.voices = Math.max(0, A.voices - cost); }, 900);
+    return true;
+  }
+  // distance + direction shaping for world sounds
+  function spatial(c, dist, p) {
+    const d = Math.max(0, dist || 0);
+    const v = Math.pow(Math.max(0, 1 - d / 160), 1.6);
+    const g = gain(c, Math.max(0.02, v));
+    const pn = pan(c, p || 0);
+    g.connect(pn); pn.connect(dest());
+    return g;
+  }
+
+  /* ---------- sounds ---------- */
+  function shot(t, dist, p, gainMul) {
+    const c = A.ctx; if (!c) return;
+    if (!budget(3)) return;
+    const out = spatial(c, dist, p);
+    const gm = gainMul == null ? 1 : gainMul;
+    // transient: bolt snap / firing pin
+    const tr = nz(c, t, 0.05), trf = filt(c, 'highpass', 2200, 0.8), trg = gain(c, 0);
+    env(trg, t, 0.5 * gm, 0.002, 0.05);
+    tr.connect(trf); trf.connect(trg); trg.connect(out);
+    // body: gunpowder thud
+    const bd = nz(c, t, 0.22), bdf = filt(c, 'lowpass', 1100, 0.9), bdg = gain(c, 0);
+    bdf.frequency.setValueAtTime(1400, t);
+    bdf.frequency.exponentialRampToValueAtTime(320, t + 0.18);
+    env(bdg, t, 0.75 * gm, 0.004, 0.2);
+    bd.connect(bdf); bdf.connect(bdg); bdg.connect(out);
+    // sub thump
+    const os = c.createOscillator(), og = gain(c, 0);
+    os.type = 'sine'; os.frequency.setValueAtTime(140, t);
+    os.frequency.exponentialRampToValueAtTime(58, t + 0.14);
+    env(og, t, 0.55 * gm, 0.003, 0.14);
+    os.connect(og); og.connect(out); os.start(t); os.stop(t + 0.2);
+    // tail: outdoor slapback
+    const tl = nz(c, t + 0.02, 0.5), tlf = filt(c, 'lowpass', 900, 0.6), tlg = gain(c, 0);
+    env(tlg, t + 0.05, 0.12 * gm, 0.02, 0.45);
+    tl.connect(tlf); tlf.connect(tlg); tlg.connect(out);
+    // brass ping
+    const pg = c.createOscillator(), pgg = gain(c, 0);
+    pg.type = 'triangle'; pg.frequency.value = 3100 + Math.random() * 700;
+    env(pgg, t + 0.06, 0.05 * gm, 0.002, 0.12);
+    pg.connect(pgg); pgg.connect(out); pg.start(t + 0.06); pg.stop(t + 0.2);
+  }
+  function burst(t, dist, p) {
+    for (let i = 0; i < 3; i++) shot(t + i * 0.092, dist, p, 1 - i * 0.06);
+  }
+  function rpg(t, dist, p) {
+    const c = A.ctx; if (!c || !budget(4)) return;
+    const out = spatial(c, dist, p);
+    // ignition pop
+    const ig = nz(c, t, 0.09), igf = filt(c, 'highpass', 900, 0.7), igg = gain(c, 0);
+    env(igg, t, 0.8, 0.002, 0.09);
+    ig.connect(igf); igf.connect(igg); igg.connect(out);
+    // rocket motor: whoosh + hiss rising
+    const wh = nz(c, t + 0.03, 1.1), whf = filt(c, 'bandpass', 400, 1.1), whg = gain(c, 0);
+    whf.frequency.setValueAtTime(320, t + 0.03);
+    whf.frequency.exponentialRampToValueAtTime(2600, t + 0.9);
+    env(whg, t + 0.03, 0.55, 0.08, 1.0);
+    wh.connect(whf); whf.connect(whg); whg.connect(out);
+    // motor rumble
+    const rm = c.createOscillator(), rmg = gain(c, 0);
+    rm.type = 'sawtooth'; rm.frequency.setValueAtTime(70, t);
+    rm.frequency.linearRampToValueAtTime(120, t + 0.8);
+    env(rmg, t + 0.05, 0.22, 0.15, 0.85);
+    rm.connect(rmg); rmg.connect(out); rm.start(t); rm.stop(t + 1.2);
+  }
+  function explosion(t, dist, p) {
+    const c = A.ctx; if (!c || !budget(4)) return;
+    const out = spatial(c, dist, p);
+    // detonation crack
+    const ck = nz(c, t, 0.1), ckf = filt(c, 'highpass', 1300, 0.6), ckg = gain(c, 0);
+    env(ckg, t, 1.0, 0.002, 0.1);
+    ck.connect(ckf); ckf.connect(ckg); ckg.connect(out);
+    // ground shock
+    const gs = c.createOscillator(), gsg = gain(c, 0);
+    gs.type = 'sine'; gs.frequency.setValueAtTime(80, t);
+    gs.frequency.exponentialRampToValueAtTime(30, t + 0.6);
+    env(gsg, t, 0.9, 0.006, 0.7);
+    gs.connect(gsg); gsg.connect(out); gs.start(t); gs.stop(t + 0.8);
+    // rumble tail
+    const rb = nz(c, t + 0.02, 2.4), rbf = filt(c, 'lowpass', 520, 0.5), rbg = gain(c, 0);
+    rbf.frequency.setValueAtTime(900, t);
+    rbf.frequency.exponentialRampToValueAtTime(180, t + 2.0);
+    env(rbg, t + 0.02, 0.5, 0.05, 2.2);
+    rb.connect(rbf); rbf.connect(rbg); rbg.connect(out);
+    // debris shower
+    for (let i = 0; i < 8; i++) {
+      const tt = t + 0.25 + Math.random() * 1.6;
+      const d = nz(c, tt, 0.06), df = filt(c, 'highpass', 1800 + Math.random() * 1500, 1), dg = gain(c, 0);
+      env(dg, tt, 0.1 + Math.random() * 0.1, 0.002, 0.06);
+      d.connect(df); df.connect(dg); dg.connect(out);
+    }
+  }
+  function cannon(t, dist, p) {
+    const c = A.ctx; if (!c || !budget(4)) return;
+    const out = spatial(c, dist, p);
+    const sb = c.createOscillator(), sbg = gain(c, 0);
+    sb.type = 'sine'; sb.frequency.setValueAtTime(62, t);
+    sb.frequency.exponentialRampToValueAtTime(26, t + 0.9);
+    env(sbg, t, 1.0, 0.004, 0.95);
+    sb.connect(sbg); sbg.connect(out); sb.start(t); sb.stop(t + 1.1);
+    const bd = nz(c, t, 0.5), bdf = filt(c, 'lowpass', 420, 0.8), bdg = gain(c, 0);
+    env(bdg, t, 0.8, 0.003, 0.45);
+    bd.connect(bdf); bdf.connect(bdg); bdg.connect(out);
+    const rg = c.createOscillator(), rgg = gain(c, 0);
+    rg.type = 'sine'; rg.frequency.value = 2300;
+    env(rgg, t + 0.02, 0.09, 0.01, 0.6);
+    rg.connect(rgg); rgg.connect(out); rg.start(t + 0.02); rg.stop(t + 0.7);
+  }
+  function step(kind, t) {
+    const c = A.ctx; if (!c || !budget(2)) return;
+    const tt = t || c.currentTime;
+    const out = gain(c, 0.9); out.connect(dest());
+    const s = nz(c, tt, 0.14), g = gain(c, 0);
+    let f;
+    if (kind === 'concrete') { f = filt(c, 'highpass', 1500, 0.9); env(g, tt, 0.30, 0.002, 0.09); }
+    else if (kind === 'grass') { f = filt(c, 'bandpass', 1400, 0.8); env(g, tt, 0.22, 0.01, 0.13); }
+    else { f = filt(c, 'lowpass', 900, 0.9); env(g, tt, 0.28, 0.004, 0.11); }
+    s.connect(f); f.connect(g); g.connect(out);
+    // sole thud
+    const o = c.createOscillator(), og = gain(c, 0);
+    o.type = 'sine'; o.frequency.setValueAtTime(150, tt);
+    o.frequency.exponentialRampToValueAtTime(70, tt + 0.07);
+    env(og, tt, 0.16, 0.003, 0.08);
+    o.connect(og); og.connect(out); o.start(tt); o.stop(tt + 0.1);
+  }
+  function hurt(t) {
+    const c = A.ctx; if (!c || !budget(2)) return;
+    const tt = t || c.currentTime;
+    const out = gain(c, 0.85); out.connect(dest());
+    const s = nz(c, tt, 0.35), f = filt(c, 'bandpass', 520, 1.6), g = gain(c, 0);
+    f.frequency.setValueAtTime(700, tt);
+    f.frequency.exponentialRampToValueAtTime(380, tt + 0.3);
+    env(g, tt, 0.35, 0.02, 0.3);
+    s.connect(f); f.connect(g); g.connect(out);
+    const o = c.createOscillator(), og = gain(c, 0);
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(190, tt);
+    o.frequency.exponentialRampToValueAtTime(120, tt + 0.28);
+    env(og, tt, 0.12, 0.03, 0.26);
+    o.connect(og); og.connect(out); o.start(tt); o.stop(tt + 0.35);
+  }
+  function click(t) {
+    const c = A.ctx; if (!c || !budget(1)) return;
+    const tt = t || c.currentTime;
+    const out = gain(c, 0.8); out.connect(dest());
+    const s = nz(c, tt, 0.06), f = filt(c, 'highpass', 2400, 1.2), g = gain(c, 0);
+    env(g, tt, 0.22, 0.001, 0.05);
+    s.connect(f); f.connect(g); g.connect(out);
+  }
+
+  /* ---------- loops ---------- */
+  function startEngine() {
+    const c = A.ctx; if (!c || A.loops.engine) return;
+    const g = gain(c, 0.0001); g.connect(dest());
+    const o1 = c.createOscillator(), o2 = c.createOscillator();
+    o1.type = 'sawtooth'; o1.frequency.value = 52;
+    o2.type = 'sawtooth'; o2.frequency.value = 78;
+    const lp = filt(c, 'lowpass', 260, 0.9);
+    const n = nz(c, c.currentTime, 9999), ng = gain(c, 0.05);
+    o1.connect(lp); o2.connect(lp); n.connect(ng); ng.connect(lp); lp.connect(g);
+    // diesel lope
+    const lfo = c.createOscillator(), lfoG = gain(c, 0.35);
+    lfo.type = 'sine'; lfo.frequency.value = 5.5;
+    lfo.connect(lfoG); lfoG.connect(g.gain);
+    o1.start(); o2.start(); lfo.start();
+    g.gain.exponentialRampToValueAtTime(0.16, c.currentTime + 0.4);
+    A.loops.engine = { g, nodes: [o1, o2, lfo, n] };
+  }
+  function stopEngine() {
+    const c = A.ctx, L = A.loops.engine; if (!c || !L) return;
+    L.g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.3);
+    L.nodes.forEach(n => { try { n.stop(c.currentTime + 0.35); } catch (e) {} });
+    A.loops.engine = null;
+  }
+  function startRotor() {
+    const c = A.ctx; if (!c || A.loops.rotor) return;
+    const g = gain(c, 0.0001); g.connect(dest());
+    const n = nz(c, c.currentTime, 9999);
+    const bp = filt(c, 'bandpass', 420, 0.7);
+    const chop = gain(c, 0.5);
+    n.connect(bp); bp.connect(chop); chop.connect(g);
+    // blade slap: amplitude modulation at ~13 Hz
+    const lfo = c.createOscillator(), lfoG = gain(c, 0.45);
+    lfo.type = 'sine'; lfo.frequency.value = 13;
+    lfo.connect(lfoG); lfoG.connect(chop.gain);
+    // turbine whine
+    const wh = c.createOscillator(), whg = gain(c, 0.035);
+    wh.type = 'sine'; wh.frequency.value = 1850;
+    wh.connect(whg); whg.connect(g);
+    lfo.start(); wh.start();
+    g.gain.exponentialRampToValueAtTime(0.2, c.currentTime + 0.6);
+    A.loops.rotor = { g, nodes: [n, lfo, wh] };
+  }
+  function stopRotor() {
+    const c = A.ctx, L = A.loops.rotor; if (!c || !L) return;
+    L.g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.4);
+    L.nodes.forEach(n => { try { n.stop(c.currentTime + 0.45); } catch (e) {} });
+    A.loops.rotor = null;
+  }
+
+  /* ---------- ambience ---------- */
+  function startAmbience() {
+    const c = A.ctx; if (!c || A.amb) return;
+    const g = gain(c, 0.0001); g.connect(dest());
+    const n = nz(c, c.currentTime, 9999), lp = filt(c, 'lowpass', 190, 0.6);
+    n.connect(lp); lp.connect(g);
+    g.gain.exponentialRampToValueAtTime(0.1, c.currentTime + 2.0);
+    const tick = () => {
+      if (!A.amb) return;
+      const t = c.currentTime + 0.05;
+      const roll = Math.random();
+      if (roll < 0.45) {                       // distant artillery
+        const o = c.createOscillator(), og = gain(c, 0);
+        o.type = 'sine'; o.frequency.setValueAtTime(52 + Math.random() * 18, t);
+        o.frequency.exponentialRampToValueAtTime(30, t + 0.9);
+        env(og, t, 0.18, 0.02, 1.0);
+        o.connect(og); og.connect(g); o.start(t); o.stop(t + 1.2);
+      } else if (roll < 0.75) {                // distant MG chatter
+        const k = 3 + Math.floor(Math.random() * 5);
+        for (let i = 0; i < k; i++) {
+          const tt = t + i * 0.09;
+          const s = nz(c, tt, 0.06), f = filt(c, 'lowpass', 800, 0.8), gg = gain(c, 0);
+          env(gg, tt, 0.06, 0.002, 0.06);
+          s.connect(f); f.connect(gg); gg.connect(g);
+        }
+      } else {                                  // helicopter passing
+        const o = c.createOscillator(), og = gain(c, 0);
+        o.type = 'sine'; o.frequency.value = 11 + Math.random() * 4;
+        const am = c.createOscillator(), amg = gain(c, 0.06);
+        am.type = 'sine'; am.frequency.value = 240 + Math.random() * 120;
+        am.connect(amg); amg.connect(og);
+        env(og, t, 0.05, 0.6, 2.4);
+        og.connect(g); am.start(t); am.stop(t + 3.2); amg.connect(g);
+      }
+      A.amb.timer = setTimeout(tick, 3800 + Math.random() * 6000);
+    };
+    A.amb = { g, n, timer: null };
+    tick();
+  }
+  function stopAmbience() {
+    if (!A.amb) return;
+    clearTimeout(A.amb.timer);
+    try { A.amb.n.stop(); } catch (e) {}
+    try { A.amb.g.gain.value = 0; } catch (e) {}
+    A.amb = null;
+  }
+
+  /* ---------- lifecycle ---------- */
+  function init() {
+    if (A.ctx) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try { A.ctx = new AC(); } catch (e) { return false; }
+    A.master = A.ctx.createGain();
+    A.master.gain.value = A.volume;
+    A.master.connect(A.ctx.destination);
+    A.ready = true;
+    return true;
+  }
+  function unlock() {
+    if (!init()) return;
+    if (A.ctx.state === 'suspended') A.ctx.resume();
+    if (!A.unlocked) {
+      A.unlocked = true;
+      startAmbience();
+    }
+  }
+  function toggle() {
+    A.enabled = !A.enabled;
+    if (A.master) A.master.gain.value = A.enabled ? A.volume : 0;
+    return A.enabled;
+  }
+
+  /* ---------- offline demo render (used to prove the sound set) ---------- */
+  function wavB64(buf) {
+    const ch = buf.getChannelData(0), sr = buf.sampleRate, n = ch.length;
+    const out = new DataView(new ArrayBuffer(44 + n * 2));
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); out.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
+    out.setUint32(24, sr, true); out.setUint32(28, sr * 2, true); out.setUint16(32, 2, true);
+    out.setUint16(34, 16, true); w(36, 'data'); out.setUint32(40, n * 2, true);
+    let p = 44;
+    for (let i = 0; i < n; i++) {
+      const v = Math.max(-1, Math.min(1, ch[i]));
+      out.setInt16(p, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+      p += 2;
+    }
+    const bytes = new Uint8Array(out.buffer);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  async function renderDemo() {
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!OAC) return null;
+    const sr = 44100, dur = 12;
+    const oc = new OAC(1, sr * dur, sr);
+    const prev = A.ctx, prevOut = A.out, prevEnabled = A.enabled;
+    A.ctx = oc; A.enabled = true;
+    A.out = oc.createGain(); A.out.gain.value = 0.9; A.out.connect(oc.destination);
+    shot(0.2, 0, 0);
+    burst(1.4, 0, 0);
+    step('dirt', 2.6); step('dirt', 3.0); step('dirt', 3.4);
+    step('grass', 3.8); step('grass', 4.2);
+    hurt(4.7);
+    rpg(5.2, 0, 0);
+    explosion(6.6, 0, 0);
+    cannon(8.4, 0, 0);
+    shot(10.2, 60, -0.6);
+    burst(11.0, 90, 0.5);
+    const rendered = await oc.startRendering();
+    A.ctx = prev; A.out = prevOut; A.enabled = prevEnabled;
+    return wavB64(rendered);
+  }
+
+  return {
+    init, unlock, toggle,
+    shot: (dist, p) => shot(A.ctx ? A.ctx.currentTime : 0, dist, p),
+    burst: (dist, p) => burst(A.ctx ? A.ctx.currentTime : 0, dist, p),
+    rpg: (dist, p) => rpg(A.ctx ? A.ctx.currentTime : 0, dist, p),
+    explosion: (dist, p) => explosion(A.ctx ? A.ctx.currentTime : 0, dist, p),
+    cannon: (dist, p) => cannon(A.ctx ? A.ctx.currentTime : 0, dist, p),
+    step: (kind) => step(kind),
+    hurt: () => hurt(),
+    click: () => click(),
+    startEngine, stopEngine, startRotor, stopRotor, startAmbience, stopAmbience,
+    renderDemo, state: A
+  };
+})();
+window.AUDIO = AUDIO;
+</script>
+<script>/* ============================================================
    veg.js — green mountain world dressing: trees with LOD + billboards,
    rocks, grass tufts, dirt-track props. Instanced for draw-call budget.
    ============================================================ */
@@ -2435,6 +2817,7 @@ boot();
   function fireOnce() {
     if (!P.alive || W.reloadT > 0 || W.ammo <= 0) return;
     W.ammo--;
+    if (typeof AUDIO !== 'undefined') AUDIO.shot(0, 0);
     W.fireT = 0.09;
     W.recoilV += 1.0;
     W.kick = 1;
@@ -2495,12 +2878,14 @@ boot();
   function reload() {
     if (W.reloadT > 0 || W.ammo >= W.mag || W.reserve <= 0) return;
     W.reloadT = 1.7;
+    if (typeof AUDIO !== 'undefined') AUDIO.click();
   }
   function finishReload() {
     const need = W.mag - W.ammo;
     const take = Math.min(need, W.reserve);
     W.ammo += take; W.reserve -= take;
     updateAmmoHud();
+    if (typeof AUDIO !== 'undefined') AUDIO.click();
   }
   function updateAmmoHud() {
     if (!hud) return;
@@ -2534,6 +2919,7 @@ boot();
       if (e.code === 'KeyR') reload();
       if (e.code === 'KeyB') { W.mode = W.mode === 'single' ? 'burst' : 'single'; updateAmmoHud(); }
       if (e.code === 'KeyC') P.crouch = !P.crouch;
+      if (e.code === 'KeyM' && typeof AUDIO !== 'undefined') AUDIO.toggle();
       if (e.code === 'KeyF') { freeFly = !freeFly; if (freeFly && document.pointerLockElement) document.exitPointerLock(); }
       if (e.code === 'Space' && P.onGround && !freeFly) { P.vy = 5.4; P.onGround = false; }
     });
@@ -2584,7 +2970,13 @@ boot();
     // bob
     const moving = len > 0.05 && P.onGround;
     P.bobAmt += ((moving ? (P.sprint ? 1.5 : 1.0) : 0) - P.bobAmt) * Math.min(1, dt * 7);
+    const prevPhase = Math.sin(P.bob);
     P.bob += dt * (P.sprint ? 12 : 8.5) * (moving ? 1 : 0);
+    const nowPhase = Math.sin(P.bob);
+    if (moving && prevPhase >= 0 && nowPhase < 0 && typeof AUDIO !== 'undefined') {
+      const kind = (typeof trackInfo === 'function' && trackInfo(P.x, P.z) < 9) ? 'dirt' : 'grass';
+      AUDIO.step(kind);
+    }
     // camera
     camPos.set(P.x, P.y + Math.sin(P.bob * 2) * 0.028 * P.bobAmt, P.z);
     camera.position.copy(camPos);
@@ -2665,9 +3057,14 @@ boot();
           const from = ep.clone(); from.y += 1.25;
           const to = new T.Vector3(P.x, P.y - 0.15, P.z);
           tracer(from, to, 0xff8a4a);
+          if (typeof AUDIO !== 'undefined') {
+            const rel = Math.atan2(ep.x - P.x, ep.z - P.z) - look.yaw;
+            AUDIO.shot(d, Math.max(-1, Math.min(1, Math.sin(rel))));
+          }
           if (!blockedByTerrain(from, to) && Math.random() < 0.45) {
             P.hp = Math.max(0, P.hp - rand(6, 13));
             P.hurtT = 0.35;
+            if (typeof AUDIO !== 'undefined') AUDIO.hurt();
             updateHpHud();
           }
         }
@@ -2732,6 +3129,11 @@ boot();
     updateAmmoHud();
     updateHpHud();
     if (hud) hud.foeN.textContent = aliveEnemies();
+    if (typeof AUDIO !== 'undefined') {
+      AUDIO.init();
+      const un = () => { AUDIO.unlock(); };
+      ['pointerdown', 'keydown', 'touchstart'].forEach(ev => addEventListener(ev, un, { passive: true }));
+    }
     window.__FPS_ACTIVE = true;
     window.__FPS_UPDATE = update;
     if (shot === 'fps' || shot === 'fps2') {
