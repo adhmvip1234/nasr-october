@@ -2262,11 +2262,11 @@ boot();
     #hud .xp{position:absolute;left:50%;top:50%;width:26px;height:26px;transform:translate(-50%,-50%)}
     #hud .xp i{position:absolute;background:rgba(255,245,220,.92);box-shadow:0 0 3px rgba(0,0,0,.9)}
     #hud .xp i.h{width:9px;height:2px;top:12px} #hud .xp i.v{width:2px;height:9px;left:12px}
-    #hud .hp{position:absolute;right:22px;bottom:58px;width:190px}
+    #hud .hp{position:absolute;right:22px;bottom:86px;width:190px}
     #hud .hp .lbl{font-size:11px;color:#d9cdb4;letter-spacing:.12em;margin-bottom:4px;display:flex;justify-content:space-between}
     #hud .hp .bar{height:9px;background:rgba(10,12,10,.65);border:1px solid rgba(227,176,75,.35);border-radius:2px;overflow:hidden}
     #hud .hp .bar b{display:block;height:100%;width:100%;background:linear-gradient(90deg,#c0392b,#e3b04b);transition:width .18s}
-    #hud .ammo{position:absolute;left:22px;bottom:20px;text-align:left;color:#f2ead8}
+    #hud .ammo{position:absolute;left:22px;bottom:56px;text-align:left;color:#f2ead8}
     #hud .ammo .n{font-size:30px;font-weight:900;letter-spacing:-1px;line-height:1}
     #hud .ammo .n span{font-size:14px;font-weight:400;color:#a99d84}
     #hud .ammo .m{font-size:11px;color:#c9a75e;letter-spacing:.14em;margin-top:2px}
@@ -2322,7 +2322,8 @@ boot();
   function buildViewModel() {
     vm = new T.Group();
     const gun = buildAK();
-    gun.scale.setScalar(0.62);
+    gun.scale.setScalar(0.42);
+    gun.position.set(0, 0.03, -0.08);
     gun.rotation.y = Math.PI;          // barrel points away from the eye
     vm.add(gun);
     // gloved hands
@@ -2345,7 +2346,8 @@ boot();
     muzzle = new T.Object3D();
     muzzle.position.set(0, 0.015, 0.7);
     vm.add(muzzle);
-    vm.position.set(0.17, -0.14, -0.42);
+    vm.position.set(0.19, -0.17, -0.52);
+    vm.rotation.set(0.03, 0.12, 0);
     vm.rotation.set(0.02, 0.05, 0);
     camera.add(vm);
     scene.add(camera);
@@ -2354,7 +2356,7 @@ boot();
   /* ---------- enemies ---------- */
   function spawnEnemies() {
     const spots = [
-      [0, 84, 'aim'], [-9, 86, 'aim'], [10, 82, 'run'], [-19, 90, 'idle'], [20, 91, 'idle']
+      [-5, 88, 'aim'], [-7, 86, 'aim'], [11, 82, 'run'], [-19, 90, 'idle'], [20, 91, 'idle']
     ];
     spots.forEach(([dx, dz, pose], i) => {
       const m = buildSoldier({});
@@ -2612,13 +2614,13 @@ boot();
     if (!vm) return;
     const bobX = Math.sin(P.bob) * 0.016 * P.bobAmt;
     const bobY = Math.abs(Math.cos(P.bob)) * 0.014 * P.bobAmt;
-    const hipX = 0.17, hipY = -0.14, hipZ = -0.42;
-    const adsX = 0.0, adsY = -0.085, adsZ = -0.36;
+    const hipX = 0.19, hipY = -0.17, hipZ = -0.52;
+    const adsX = 0.0, adsY = -0.085, adsZ = -0.46;
     vm.position.x = (hipX + (adsX - hipX) * W.ads) + bobX + W.swayX * 0.35;
     vm.position.y = (hipY + (adsY - hipY) * W.ads) - bobY + W.swayY * 0.3 + W.kick * 0.012;
     vm.position.z = (hipZ + (adsZ - hipZ) * W.ads) + W.kick * 0.05;
     vm.rotation.x = 0.02 + W.recoil * 0.5 + W.kick * 0.05;
-    vm.rotation.y = 0.05 * (1 - W.ads) + W.swayX * 1.2;
+    vm.rotation.y = 0.12 * (1 - W.ads) + W.swayX * 1.2;
     vm.rotation.z = -W.swayY * 0.8;
     if (flashSprite) {
       flashSprite.material.opacity = W.flashT > 0 ? 0.95 : 0;
