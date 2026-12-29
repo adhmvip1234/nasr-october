@@ -1427,6 +1427,9 @@ function buildTerrain(style, segOverride, sizeOverride) {
           float w = max(vSplat.x + vSplat.y + vSplat.z, 0.001);
           vec3 texc = (gc * vSplat.x + dc * vSplat.y + rc * vSplat.z) / w;
           vec3 macro = texture2D(uGrass, vGround * 0.02).rgb;
+          vec3 fine = texture2D(uGrass, vGround * 2.7).rgb;
+          vec3 fineD = texture2D(uDirt, vGround * 1.9).rgb;
+          texc *= mix(vec3(1.0), fine * 1.75, 0.34) * mix(vec3(1.0), fineD * 1.6, 0.22 * vSplat.y);
           diffuseColor.rgb *= mix(vec3(1.0), texc * 1.55, 0.62) * mix(vec3(1.0), macro * 1.9, 0.38);
         }`);
       mat.userData.shader = sh;
