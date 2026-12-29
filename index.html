@@ -3240,8 +3240,9 @@ boot();
     if (GLBP.heli) GLBP.heli.then(w => {
       if (!w) return;
       const m = w.clone();
-      GLB.fit(m, 15.0);
+      GLB.fit(m, 14.0);
       m.rotation.y = Math.PI / 2;
+      m.rotation.x = Math.PI;   // the delivered model sits upside down
       m.position.y = 1.45;
       m.traverse(o => { o.frustumCulled = false; });
       g.remove(body);
