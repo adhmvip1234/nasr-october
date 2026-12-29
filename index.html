@@ -2968,6 +2968,7 @@ boot();
       <div class="tbtn" id="bCrouch">انحناء</div>
       <div class="tbtn" id="bReload">تعبئة</div>
       <div class="tbtn" id="bSwap">RPG</div>
+      <div class="tbtn" id="bEnter">دبابة</div>
     `;
     document.body.appendChild(d);
     const h2 = document.createElement('div');
@@ -2975,6 +2976,23 @@ boot();
     h2.id = 'hint2';
     h2.innerHTML = '<b>WASD</b> حركة · <b>الماوس</b> تصويب · <b>كليك أيسر</b> إطلاق · <b>كليك أيمن</b> تصويب دقيق · <b>R</b> تعبئة · <b>B</b> وضع الإطلاق · <b>Space</b> قفز · <b>C</b> انحناء · <b>F</b> كاميرا حرة';
     document.body.appendChild(h2);
+    const sEl = document.createElement('div');
+    sEl.id = 'sight';
+    sEl.style.cssText = 'position:fixed;inset:0;display:none;pointer-events:none;z-index:12;' +
+      'background:radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 30%, rgba(0,0,0,.62) 52%);';
+    sEl.innerHTML = '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:230px;height:230px;border:1px solid rgba(220,200,140,.35);border-radius:50%"></div>' +
+      '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:2px;height:2px;background:#e8d9a8;box-shadow:0 0 6px #e8d9a8"></div>' +
+      '<div style="position:absolute;left:50%;top:calc(50% - 132px);transform:translateX(-50%);color:#d8c99a;font:11px monospace;letter-spacing:.2em">مَدَى <b id="rangeN">—</b></div>' +
+      '<div style="position:absolute;left:50%;bottom:calc(50% - 150px);transform:translateX(-50%);color:#c9b98c;font:10px monospace">مدفع 105 ملم · E للخروج</div>';
+    document.body.appendChild(sEl);
+    sightEl = sEl;
+    const pr = document.createElement('div');
+    pr.id = 'prompt';
+    pr.style.cssText = 'position:fixed;left:50%;bottom:150px;transform:translateX(-50%);display:none;z-index:14;' +
+      'background:rgba(8,10,8,.72);border:1px solid rgba(227,176,75,.45);color:#f0e6cf;padding:8px 16px;border-radius:4px;font-size:12px';
+    pr.textContent = 'اضغط E لركوب الدبابة';
+    document.body.appendChild(pr);
+    promptEl = pr;
     const oldHint = document.querySelector('.top .hint');
     if (oldHint) oldHint.style.display = 'none';
     hud = {
@@ -2984,6 +3002,127 @@ boot();
       mode: document.getElementById('fireMode'), hitm: document.getElementById('hitm'),
       dmg: document.getElementById('dmg')
     };
+  }
+
+  /* ---------- drivable tank ---------- */
+  const VEH = { tank: null, in: false, spd: 0, yaw: 0, turret: 0, pitch: 0, cool: 0, range: 0 };
+  window.__VEH = VEH;
+  let sightEl = null, promptEl = null;
+
+  function spawnTank() {
+    const g = new T.Group();
+    g.position.set(0, terrainHeight(0, 104) + 0.55, 104);
+    VEH.yaw = Math.PI;
+    g.rotation.y = VEH.yaw;
+    scene.add(g);
+    VEH.tank = g;
+    const fallback = new T.Mesh(new T.BoxGeometry(3.6, 2.4, 9.2),
+      new T.MeshStandardMaterial({ color: 0x6b6a4f, roughness: 0.9 }));
+    fallback.position.y = 1.2;
+    g.add(fallback);
+    if (GLBP.tank) GLBP.tank.then(w => {
+      if (!w) return;
+      const m = w.clone();
+      GLB.fit(m, 9.2);
+      m.rotation.y = Math.PI / 2;
+      m.position.y = 1.15;
+      m.traverse(o => { o.frustumCulled = false; });
+      g.remove(fallback);
+      g.add(m);
+      g.userData.glb = m;
+    });
+  }
+
+  function inTankRange() {
+    if (!VEH.tank) return false;
+    const d = Math.hypot(P.x - VEH.tank.position.x, P.z - VEH.tank.position.z);
+    return d < 9.5;
+  }
+
+  function enterTank() {
+    if (!VEH.tank) return;
+    if (!VEH.in && !inTankRange()) return;
+    VEH.in = !VEH.in;
+    if (VEH.in) {
+      VEH.yaw = VEH.tank.rotation.y;
+      VEH.turret = 0; VEH.pitch = 0; VEH.spd = 0;
+      look.yaw = VEH.yaw; look.pitch = -0.01;
+      VEH.tank.visible = false;
+      if (vm) vm.visible = false;
+      if (rpgVm) rpgVm.visible = false;
+    } else {
+      VEH.tank.visible = true;
+      if (vm) vm.visible = W.wpn === 'rifle';
+      if (rpgVm) rpgVm.visible = W.wpn === 'rpg';
+      const a = VEH.tank.rotation.y + Math.PI * 0.5;
+      P.x = VEH.tank.position.x + Math.sin(a) * 6.5;
+      P.z = VEH.tank.position.z + Math.cos(a) * 6.5;
+      P.y = terrainHeight(P.x, P.z) + 1.72;
+      P.vy = 0;
+    }
+    if (sightEl) sightEl.style.display = VEH.in ? 'block' : 'none';
+    if (promptEl) promptEl.style.display = 'none';
+    if (hud) {
+      if (VEH.in) { hud.ammoM.textContent = '1'; hud.ammoR.textContent = '\u221E'; hud.mode.textContent = 'مدفع 105 ملم'; }
+      else updateAmmoHud();
+    }
+    if (typeof AUDIO !== 'undefined') AUDIO.click(0);
+  }
+
+  function fireShell() {
+    if (!VEH.in || VEH.cool > 0) return;
+    VEH.cool = 1.5;
+    if (typeof AUDIO !== 'undefined') AUDIO.cannon(0, 0);
+    const dir = new T.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    const from = camera.getWorldPosition(new T.Vector3()).addScaledVector(dir, 3.2);
+    const mesh = new T.Mesh(new T.ConeGeometry(0.12, 0.7, 6),
+      new T.MeshBasicMaterial({ color: 0xffe0a0 }));
+    mesh.position.copy(from);
+    mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir.clone());
+    scene.add(mesh);
+    ROCKETS.push({ mesh, dir: dir.clone(), speed: 190, radius: 6.5, dmg: 220, t: 0 });
+  }
+
+  function updateTank(dt) {
+    const t = VEH.tank;
+    VEH.cool = Math.max(0, VEH.cool - dt);
+    let thr = 0, steer = 0;
+    if (keys.KeyW || keys.ArrowUp) thr += 1;
+    if (keys.KeyS || keys.ArrowDown) thr -= 1;
+    if (keys.KeyA || keys.ArrowLeft) steer += 1;
+    if (keys.KeyD || keys.ArrowRight) steer -= 1;
+    const st = window.__stick;
+    if (st) { thr += -st.y; steer -= st.x; }
+    const target = thr > 0 ? 11 : (thr < 0 ? -4.5 : 0);
+    VEH.spd += (target - VEH.spd) * Math.min(1, dt * (thr ? 1.1 : 2.2));
+    VEH.yaw += steer * dt * 0.85 * Math.min(1, Math.abs(VEH.spd) / 6) * (VEH.spd < 0 ? -1 : 1);
+    t.rotation.y = VEH.yaw;
+    const fx = Math.sin(VEH.yaw), fz = Math.cos(VEH.yaw);
+    t.position.x += fx * VEH.spd * dt;
+    t.position.z += fz * VEH.spd * dt;
+    t.position.y = terrainHeight(t.position.x, t.position.z) + 0.55;
+    const relYaw = Math.atan2(Math.sin(look.yaw - VEH.yaw - Math.PI), Math.cos(look.yaw - VEH.yaw - Math.PI));
+    VEH.turret = Math.max(-1.25, Math.min(1.25, relYaw));
+    VEH.pitch = Math.max(-0.14, Math.min(0.34, look.pitch));
+    const cy = VEH.yaw + VEH.turret;
+    const cp = Math.cos(VEH.pitch);
+    const camP = new T.Vector3(
+      t.position.x + Math.sin(cy) * 0.9,
+      t.position.y + 2.45,
+      t.position.z + Math.cos(cy) * 0.9);
+    camera.position.copy(camP);
+    const dir = new T.Vector3(Math.sin(cy) * cp, Math.sin(VEH.pitch), Math.cos(cy) * cp);
+    camera.lookAt(camP.clone().add(dir));
+    let r = 0;
+    for (let d = 20; d < 900; d += 20) {
+      const p = camP.clone().addScaledVector(dir, d);
+      if (terrainHeight(p.x, p.z) > p.y) { r = d; break; }
+    }
+    VEH.range = r;
+    if (sightEl) {
+      const rn = sightEl.querySelector('#rangeN');
+      if (rn) rn.textContent = r ? r + ' م' : '—';
+    }
   }
 
   /* ---------- rocket projectile ---------- */
@@ -3005,10 +3144,11 @@ boot();
     mesh.position.copy(from);
     mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir.clone());
     scene.add(mesh);
-    ROCKETS.push({ mesh, dir: dir.clone(), life: 5, t: 0 });
+    ROCKETS.push({ mesh, dir: dir.clone(), speed: 62, radius: 8.5, dmg: 140, t: 0 });
     updateAmmoHud();
   }
-  function blastAt(pt) {
+  function blastAt(pt, radius, dmg) {
+    const R = radius || 8.5, D = dmg || 140;
     if (typeof AUDIO !== 'undefined') AUDIO.explosion(0, 0);
     for (let i = 0; i < 14; i++) {
       const p = pt.clone().add(new T.Vector3(rand(-2.2, 2.2), rand(0, 3.2), rand(-2.2, 2.2)));
@@ -3018,8 +3158,8 @@ boot();
       if (e.dead) return;
       const c = e.mesh.position.clone(); c.y += 1.0;
       const d = c.distanceTo(pt);
-      if (d > 8.5) return;
-      e.hp -= 140 * (1 - d / 9);
+      if (d > R) return;
+      e.hp -= D * (1 - d / (R + 0.5));
       e.state = 'shoot'; e.t = 0;
       if (e.hp <= 0) killEnemy(e);
     });
@@ -3028,7 +3168,7 @@ boot();
     W.rocketT = Math.max(0, W.rocketT - dt);
     for (let i = ROCKETS.length - 1; i >= 0; i--) {
       const r = ROCKETS[i];
-      r.mesh.position.addScaledVector(r.dir, 62 * dt);
+      r.mesh.position.addScaledVector(r.dir, (r.speed || 62) * dt);
       r.t += dt;
       const p = r.mesh.position;
       let hit = false;
@@ -3041,7 +3181,7 @@ boot();
         }
       }
       if (hit || r.t > 5) {
-        blastAt(p.clone());
+        blastAt(p.clone(), r.radius, r.dmg);
         scene.remove(r.mesh);
         r.mesh.geometry.dispose(); r.mesh.material.dispose();
         ROCKETS.splice(i, 1);
@@ -3357,9 +3497,12 @@ boot();
     bind('bCrouch', () => { P.crouch = !P.crouch; });
     bind('bReload', reload);
     bind('bSwap', swapWeapon);
+    bind('bEnter', enterTank);
+    addEventListener('keydown', ev => { if (ev.code === 'KeyE') enterTank(); });
     addEventListener('keydown', ev => { if (ev.code === 'Digit2' || ev.code === 'KeyG') swapWeapon(); });
   }
   function firePressed() {
+    if (VEH.in) { fireShell(); return; }
     if (W.wpn === 'rpg') { fireRocket(); return; }
     if (W.mode === 'single') fireOnce();
     else { W.burstLeft = 3; W.burstT = 0; }
@@ -3548,11 +3691,12 @@ boot();
   function update(dt) {
     if (freeFly) { updateCamera(dt); return; }
     P.hurtT = Math.max(0, P.hurtT - dt);
-    updatePlayer(dt);
+    if (VEH.in) updateTank(dt); else updatePlayer(dt);
     updateWeapon(dt);
     updateEnemies(dt);
     updateRockets(dt);
-    updateCrosshair();
+    if (!VEH.in) updateCrosshair();
+    if (promptEl) promptEl.style.display = (!VEH.in && inTankRange()) ? 'block' : 'none';
     if (P.hurtT > 0.2 || P.hp < 100) updateHpHud();
   }
 
@@ -3569,6 +3713,7 @@ boot();
     buildHUD();
     buildViewModel();
     spawnEnemies();
+    spawnTank();
     buildPools();
     setupInput();
     updateAmmoHud();
@@ -3580,7 +3725,9 @@ boot();
       ['pointerdown', 'keydown', 'touchstart'].forEach(ev => addEventListener(ev, un, { passive: true }));
     }
     window.__FPS_ACTIVE = true;
+    window.__P = P;
     window.__FPS_UPDATE = update;
+    window.__TH = terrainHeight;
     if (shot === 'fps' || shot === 'fps2') {
       // pose the nearest enemy so the frame shows a clear target
       const e = E[0];
