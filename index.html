@@ -2463,10 +2463,47 @@ function placeMilitary(style, q) {
       }).catch(() => {});
     }
   });
-  const apc = buildAPC(MAT.paintEgypt);
-  apc.position.set(-64, terrainHeight(-64, 104), 104);
-  apc.rotation.y = 1.0;
-  scene.add(apc);
+  // APC: real GLB, with a squad dismounting out of the back
+  const apcX = -64, apcZ = 104, apcRy = 1.0;
+  const apcGrp = new T.Group();
+  apcGrp.position.set(apcX, terrainHeight(apcX, apcZ), apcZ);
+  apcGrp.rotation.y = apcRy;
+  scene.add(apcGrp);
+  const apcFallback = buildAPC(MAT.paintEgypt);
+  apcGrp.add(apcFallback);
+  if (typeof GLB !== 'undefined') {
+    GLB.load('models/apc.glb').then(w => {
+      if (!w) return;
+      const m = w.clone();
+      GLB.fit(m, 8.4);
+      m.rotation.y = Math.PI / 2;
+      m.position.y = 1.25;
+      m.traverse(o => { o.frustumCulled = false; });
+      apcGrp.remove(apcFallback);
+      apcGrp.add(m);
+    }).catch(() => {});
+  }
+  dismountSquad(apcGrp, 4);
+
+  // real pine near the player's start, where the cones read worst
+  if (typeof GLB !== 'undefined') {
+    GLB.load('models/tree_pine.glb').then(w => {
+      if (!w) return;
+      const proto = w.clone();
+      GLB.fit(proto, 12.0);
+      proto.traverse(o => { o.frustumCulled = false; });
+      const spots = [[-16, 74], [15, 80], [-20, 88], [19, 94], [-17, 100], [22, 104],
+                     [-24, 112], [17, 118], [-15, 126], [21, 132], [-19, 138], [14, 144]];
+      spots.forEach(([x, z], i) => {
+        const t = proto.clone();
+        const sc = 0.85 + (i % 4) * 0.12;
+        t.scale.multiplyScalar(sc);
+        t.position.set(x, terrainHeight(x, z) - 0.1, z);
+        t.rotation.y = rand(0, 6.28);
+        scene.add(t);
+      });
+    }).catch(() => {});
+  }
   const truck = buildTruck(MAT.paintSoviet);
   truck.position.set(74, terrainHeight(74, 74), 74);
   truck.rotation.y = -0.5;
@@ -2479,6 +2516,53 @@ function placeMilitary(style, q) {
     sd.rotation.y = rand(0, 6.28);
     scene.add(sd);
   }
+}
+
+
+/* ---------- a squad climbing out of the APC ---------- */
+function dismountSquad(apcGrp, n) {
+  if (typeof buildSoldier !== 'function') return;
+  const squad = [];
+  for (let i = 0; i < n; i++) {
+    const sd = buildSoldier({});
+    poseSoldier(sd, 'run');
+    const side = (i % 2 ? 1 : -1) * (1.1 + (i >> 1) * 0.9);
+    sd.position.copy(apcGrp.position);
+    sd.position.x += Math.sin(apcGrp.rotation.y) * -3.6;
+    sd.position.z += Math.cos(apcGrp.rotation.y) * -3.6;
+    sd.rotation.y = apcGrp.rotation.y;
+    sd.visible = false;
+    scene.add(sd);
+    squad.push({ sd, side, t: -0.6 * i, dist: 0 });
+  }
+  let last = performance.now();
+  (function step() {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    let busy = false;
+    squad.forEach(s => {
+      s.t += dt;
+      if (s.t < 0) { busy = true; return; }
+      s.sd.visible = true;
+      if (s.dist < 7.5) {
+        s.dist = Math.min(7.5, s.dist + dt * 2.4);
+        const back = 3.6 + s.dist;
+        const fx = Math.sin(apcGrp.rotation.y), fz = Math.cos(apcGrp.rotation.y);
+        const rx = Math.cos(apcGrp.rotation.y), rz = -Math.sin(apcGrp.rotation.y);
+        s.sd.position.set(
+          apcGrp.position.x - fx * back + rx * s.side,
+          0, apcGrp.position.z - fz * back + rz * s.side);
+        s.sd.position.y = terrainHeight(s.sd.position.x, s.sd.position.z);
+        busy = true;
+      } else if (s.sd.userData.settled !== true) {
+        s.sd.userData.settled = true;
+        poseSoldier(s.sd, 'aim');
+        s.sd.rotation.y = apcGrp.rotation.y + Math.PI;
+      }
+    });
+    if (busy) requestAnimationFrame(step);
+  })();
 }
 </script>
 <script>/* ============================================================
@@ -2900,7 +2984,7 @@ boot();
   const tracers = [];
   const puffs = [];
   let vm = null, muzzle = null, flashSprite = null, hud = null, placeholderGun = null;
-  const GLBP = { m4: null, soldier: null, tank: null, rpg: null };
+  const GLBP = { m4: null, soldier: null, tank: null, rpg: null, heli: null };
   const Q = new URLSearchParams(location.search);
   const QN = (k, d) => (Q.has(k) ? parseFloat(Q.get(k)) : d);
   function modelBase() {
@@ -2916,6 +3000,7 @@ boot();
     GLBP.soldier = GLB.load(b + 'soldier_enemy.glb').catch(() => null);
     GLBP.tank = GLB.load(b + 'tank.glb').catch(() => null);
     GLBP.rpg = GLB.load(b + 'rpg7.glb').catch(() => null);
+    GLBP.heli = GLB.load(b + 'heli.glb').catch(() => null);
     window.__GLBP = GLBP;
   }
   let started = false, freeFly = false;
@@ -3123,6 +3208,126 @@ boot();
       const rn = sightEl.querySelector('#rangeN');
       if (rn) rn.textContent = r ? r + ' م' : '—';
     }
+  }
+
+
+  /* ---------- flyable helicopter ---------- */
+  const HELI = { g: null, in: false, yaw: Math.PI, spd: 0, climb: 0, rotor: null, tail: null, t: 0 };
+  window.__HELI = HELI;
+
+  function spawnHeli() {
+    const g = new T.Group();
+    g.position.set(11, terrainHeight(11, 108) + 1.1, 108);
+    HELI.yaw = Math.PI;
+    g.rotation.y = HELI.yaw;
+    scene.add(g);
+    HELI.g = g;
+    const body = new T.Mesh(new T.BoxGeometry(2.2, 1.9, 9.6),
+      new T.MeshStandardMaterial({ color: 0x4b5340, roughness: 0.9 }));
+    body.position.y = 1.55;
+    g.add(body);
+    HELI.body = body;
+    // rotors are drawn by hand: the delivered mesh has no main blades or full tail
+    const disc = new T.Mesh(new T.CircleGeometry(5.6, 26),
+      new T.MeshBasicMaterial({ color: 0x16180f, transparent: true, opacity: 0.34, side: T.DoubleSide, depthWrite: false }));
+    disc.rotation.x = -Math.PI / 2; disc.position.y = 3.0; g.add(disc); HELI.rotor = disc;
+    const hub = new T.Mesh(new T.CylinderGeometry(0.26, 0.3, 0.55, 8),
+      new T.MeshStandardMaterial({ color: 0x2b2d26, roughness: 0.8 }));
+    hub.position.y = 3.02; g.add(hub);
+    const tail = new T.Mesh(new T.CircleGeometry(1.2, 16),
+      new T.MeshBasicMaterial({ color: 0x16180f, transparent: true, opacity: 0.3, side: T.DoubleSide, depthWrite: false }));
+    tail.position.set(0, 1.7, 7.0); tail.rotation.y = Math.PI / 2; g.add(tail); HELI.tail = tail;
+    if (GLBP.heli) GLBP.heli.then(w => {
+      if (!w) return;
+      const m = w.clone();
+      GLB.fit(m, 15.0);
+      m.rotation.y = Math.PI / 2;
+      m.position.y = 1.45;
+      m.traverse(o => { o.frustumCulled = false; });
+      g.remove(body);
+      g.add(m);
+      g.userData.glb = m;
+    });
+  }
+
+  function inHeliRange() {
+    if (!HELI.g) return false;
+    return Math.hypot(P.x - HELI.g.position.x, P.z - HELI.g.position.z) < 13;
+  }
+
+  function enterHeli() {
+    if (!HELI.g) return;
+    if (!HELI.in && !inHeliRange()) return;
+    HELI.in = !HELI.in;
+    if (HELI.in) {
+      HELI.yaw = HELI.g.rotation.y;
+      HELI.spd = 0; HELI.climb = 0;
+      look.yaw = HELI.yaw; look.pitch = -0.05;
+      if (HELI.body) HELI.body.visible = false;
+      if (HELI.g && HELI.g.userData.glb) HELI.g.userData.glb.visible = false;
+      if (vm) vm.visible = false;
+      if (rpgVm) rpgVm.visible = false;
+    } else {
+      if (HELI.body) HELI.body.visible = true;
+      if (HELI.g && HELI.g.userData.glb) HELI.g.userData.glb.visible = true;
+      const a = HELI.yaw + Math.PI * 0.5;
+      P.x = HELI.g.position.x + Math.sin(a) * 8.5;
+      P.z = HELI.g.position.z + Math.cos(a) * 8.5;
+      P.y = terrainHeight(P.x, P.z) + 1.72;
+      P.vy = 0;
+      if (vm) vm.visible = W.wpn === 'rifle';
+      if (rpgVm) rpgVm.visible = W.wpn === 'rpg';
+    }
+    if (promptEl) promptEl.style.display = 'none';
+    if (hud) {
+      if (HELI.in) { hud.mode.textContent = 'AH-64 أباتشي'; }
+      else updateAmmoHud();
+    }
+    if (typeof AUDIO !== 'undefined') AUDIO.click(0);
+  }
+
+  function updateHeli(dt) {
+    const g = HELI.g;
+    HELI.t += dt;
+    const st = window.__stick;
+    let thr = 0, steer = 0;
+    if (keys.KeyW || keys.ArrowUp) thr += 1;
+    if (keys.KeyS || keys.ArrowDown) thr -= 1;
+    if (keys.KeyA || keys.ArrowLeft) steer += 1;
+    if (keys.KeyD || keys.ArrowRight) steer -= 1;
+    if (st) { thr += -st.y; steer -= st.x; }
+    let up = 0;
+    if (keys.Space) up += 1;
+    if (keys.ShiftLeft || keys.ShiftRight) up -= 1;
+    // mouse steers the nose, like the turret on the tank
+    HELI.yaw += steer * dt * 0.9;
+    const dYaw = Math.atan2(Math.sin(look.yaw - HELI.yaw), Math.cos(look.yaw - HELI.yaw));
+    HELI.yaw += dYaw * Math.min(1, dt * 2.2);
+    look.yaw = HELI.yaw;
+    const target = thr > 0 ? 27 : (thr < 0 ? -9 : 0);
+    HELI.spd += (target - HELI.spd) * Math.min(1, dt * 1.2);
+    HELI.climb += (up * 7 - HELI.climb) * Math.min(1, dt * 2.4);
+    g.rotation.y = HELI.yaw;
+    const fx = Math.sin(HELI.yaw), fz = Math.cos(HELI.yaw);
+    g.position.x += fx * HELI.spd * dt;
+    g.position.z += fz * HELI.spd * dt;
+    const ground = terrainHeight(g.position.x, g.position.z) + 1.1;
+    g.position.y = Math.max(ground, g.position.y + HELI.climb * dt);
+    g.position.x = Math.max(-880, Math.min(880, g.position.x));
+    g.position.z = Math.max(-880, Math.min(880, g.position.z));
+    // attitude: nose follows the aim, rotor tilts with speed
+    g.rotation.x = -look.pitch * 0.55;
+    g.rotation.z = -steer * 0.12 - HELI.spd * 0.004;
+    if (HELI.rotor) { HELI.rotor.rotation.z += dt * 26; HELI.rotor.material.opacity = 0.22 + Math.abs(Math.sin(HELI.t * 9)) * 0.14; }
+    if (HELI.tail) HELI.tail.rotation.x += dt * 40;
+    const camP = new T.Vector3(
+      g.position.x + fx * 1.5,
+      g.position.y + 2.6,
+      g.position.z + fz * 1.5);
+    camera.position.copy(camP);
+    const cp = Math.cos(look.pitch);
+    camera.lookAt(camP.clone().add(new T.Vector3(fx * cp, Math.sin(look.pitch), fz * cp)));
+    if (hud) hud.mode.textContent = 'AH-64 · ' + Math.round(g.position.y - ground + 1) + ' م';
   }
 
   /* ---------- rocket projectile ---------- */
@@ -3497,12 +3702,23 @@ boot();
     bind('bCrouch', () => { P.crouch = !P.crouch; });
     bind('bReload', reload);
     bind('bSwap', swapWeapon);
-    bind('bEnter', enterTank);
-    addEventListener('keydown', ev => { if (ev.code === 'KeyE') enterTank(); });
+    bind('bEnter', toggleVehicle);
+    addEventListener('keydown', ev => { if (ev.code === 'KeyE') toggleVehicle(); });
     addEventListener('keydown', ev => { if (ev.code === 'Digit2' || ev.code === 'KeyG') swapWeapon(); });
+  }
+  function toggleVehicle() {
+    if (HELI.in) { enterHeli(); return; }
+    if (VEH.in) { enterTank(); return; }
+    if (inHeliRange()) { enterHeli(); return; }
+    enterTank();
   }
   function firePressed() {
     if (VEH.in) { fireShell(); return; }
+    if (HELI.in) {
+      if (W.wpn === 'rpg') { fireRocket(); return; }
+      if (W.mode === 'single') fireOnce(); else { W.burstLeft = 3; W.burstT = 0; }
+      return;
+    }
     if (W.wpn === 'rpg') { fireRocket(); return; }
     if (W.mode === 'single') fireOnce();
     else { W.burstLeft = 3; W.burstT = 0; }
@@ -3691,12 +3907,16 @@ boot();
   function update(dt) {
     if (freeFly) { updateCamera(dt); return; }
     P.hurtT = Math.max(0, P.hurtT - dt);
-    if (VEH.in) updateTank(dt); else updatePlayer(dt);
+    if (HELI.in) updateHeli(dt); else if (VEH.in) updateTank(dt); else updatePlayer(dt);
     updateWeapon(dt);
     updateEnemies(dt);
     updateRockets(dt);
-    if (!VEH.in) updateCrosshair();
-    if (promptEl) promptEl.style.display = (!VEH.in && inTankRange()) ? 'block' : 'none';
+    if (!VEH.in && !HELI.in) updateCrosshair();
+    if (promptEl) {
+      const show = (!VEH.in && !HELI.in) ? (inHeliRange() ? 'heli' : (inTankRange() ? 'tank' : '')) : '';
+      promptEl.style.display = show ? 'block' : 'none';
+      if (show) promptEl.textContent = show === 'heli' ? 'اضغط E لركوب المروحية' : 'اضغط E لركوب الدبابة';
+    }
     if (P.hurtT > 0.2 || P.hp < 100) updateHpHud();
   }
 
@@ -3714,6 +3934,7 @@ boot();
     buildViewModel();
     spawnEnemies();
     spawnTank();
+    spawnHeli();
     buildPools();
     setupInput();
     updateAmmoHud();
@@ -3726,6 +3947,7 @@ boot();
     }
     window.__FPS_ACTIVE = true;
     window.__P = P;
+    window.__LOOK = look;
     window.__FPS_UPDATE = update;
     window.__TH = terrainHeight;
     if (shot === 'fps' || shot === 'fps2') {
