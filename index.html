@@ -1355,6 +1355,7 @@ function buildTerrain(style, segOverride, sizeOverride) {
   g.rotateX(-Math.PI / 2);
   const pos = g.attributes.position;
   const colors = [];
+  const splat = [];
   const grass = new T.Color(0x6d8f42);
   const grassDark = new T.Color(0x4d6a2e);
   const grassDry = new T.Color(0x94975a);
@@ -1385,8 +1386,13 @@ function buildTerrain(style, segOverride, sizeOverride) {
     if (dirtAmt > 0) c.lerp(dirt, Math.min(1, dirtAmt * 0.98));
     if (y < 34) c.lerp(grassDry, 0.25);
     colors.push(c.r, c.g, c.b);
+    const rw = Math.min(1, rockAmt);
+    const dw = Math.min(1, dirtAmt) * (1 - rw * 0.6);
+    const gw = Math.max(0, 1 - rw - dw);
+    splat.push(gw, dw, rw);
   }
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+  g.setAttribute('aSplat', new T.Float32BufferAttribute(splat, 3));
   g.computeVertexNormals();
   let mat;
   if (style.cartoon) {
@@ -1395,6 +1401,36 @@ function buildTerrain(style, segOverride, sizeOverride) {
     const tset = tex('gravel', 90, 90);
     mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.0 });
     if (tset.normalMap) { mat.normalMap = tset.normalMap; mat.normalScale = new T.Vector2(0.55, 0.55); }
+    // real ground: grass / dirt / rock tiled, weighted per vertex by slope and track
+    const gTex = (url, rep) => {
+      const t = new T.TextureLoader().load(url);
+      t.wrapS = t.wrapT = T.RepeatWrapping;
+      t.colorSpace = T.SRGBColorSpace;
+      t.anisotropy = 4;
+      t.repeat.set(rep, rep);
+      return t;
+    };
+    const uGrass = { value: gTex('tex/ground_grass.jpg', 1) };
+    const uDirt = { value: gTex('tex/ground_dirt.jpg', 1) };
+    const uRock = { value: gTex('tex/ground_rock.jpg', 1) };
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uGrass = uGrass; sh.uniforms.uDirt = uDirt; sh.uniforms.uRock = uRock;
+      sh.vertexShader = 'attribute vec3 aSplat;\nvarying vec3 vSplat;\nvarying vec2 vGround;\n' + sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n  vSplat = aSplat;\n  vGround = position.xz;');
+      sh.fragmentShader = 'uniform sampler2D uGrass;\nuniform sampler2D uDirt;\nuniform sampler2D uRock;\nvarying vec3 vSplat;\nvarying vec2 vGround;\n' + sh.fragmentShader.replace(
+        '#include <map_fragment>',
+        `{
+          vec3 gc = texture2D(uGrass, vGround * 0.50).rgb;
+          vec3 dc = texture2D(uDirt,  vGround * 0.28).rgb;
+          vec3 rc = texture2D(uRock,  vGround * 0.11).rgb;
+          float w = max(vSplat.x + vSplat.y + vSplat.z, 0.001);
+          vec3 texc = (gc * vSplat.x + dc * vSplat.y + rc * vSplat.z) / w;
+          vec3 macro = texture2D(uGrass, vGround * 0.02).rgb;
+          diffuseColor.rgb *= mix(vec3(1.0), texc * 1.55, 0.62) * mix(vec3(1.0), macro * 1.9, 0.38);
+        }`);
+      mat.userData.shader = sh;
+    };
   }
   const mesh = new T.Mesh(g, mat);
   mesh.receiveShadow = true;
@@ -2087,6 +2123,33 @@ window.GLB = GLB;
    rocks, grass tufts, dirt-track props. Instanced for draw-call budget.
    ============================================================ */
 
+/* ---------- real foliage + bark textures (Poly Haven, CC0) ---------- */
+const VEGMAP = {};
+function vegMap(name) {
+  if (VEGMAP[name]) return VEGMAP[name];
+  const t = new T.TextureLoader().load('tex/' + name);
+  t.colorSpace = T.SRGBColorSpace;
+  t.anisotropy = 4;
+  VEGMAP[name] = t;
+  return t;
+}
+function leafMat(kind) {
+  const key = 'leaf_' + kind;
+  if (MAT[key]) return MAT[key];
+  const file = kind === 'oak' ? 'tree_oak.png' : 'tree_pine.png';
+  const tint = kind === 'oak' ? 0x9fb471 : 0x8ba35c;
+  MAT[key] = new T.MeshStandardMaterial({
+    map: vegMap(file), transparent: true, alphaTest: 0.42, side: T.DoubleSide,
+    roughness: 0.94, metalness: 0.0, color: tint, depthWrite: true
+  });
+  return MAT[key];
+}
+function barkMat() {
+  if (MAT.bark) return MAT.bark;
+  MAT.bark = new T.MeshStandardMaterial({ map: vegMap('bark.jpg'), roughness: 0.98, metalness: 0.0, color: 0xffffff });
+  return MAT.bark;
+}
+
 /* ---------- tree billboard textures ---------- */
 const VEGTEX = {};
 function treeBillboardTex(kind) {
@@ -2096,8 +2159,8 @@ function treeBillboardTex(kind) {
   const x = c.getContext('2d');
   x.clearRect(0, 0, S, S);
   const grd = x.createLinearGradient(0, 0, 0, S);
-  if (kind === 'pine') { grd.addColorStop(0, '#3d5a2c'); grd.addColorStop(1, '#20351a'); }
-  else if (kind === 'oak') { grd.addColorStop(0, '#5c7a34'); grd.addColorStop(1, '#2f4520'); }
+  if (kind === 'pine') { grd.addColorStop(0, '#33501f'); grd.addColorStop(1, '#1b2c12'); }
+  else if (kind === 'oak') { grd.addColorStop(0, '#4e6b2c'); grd.addColorStop(1, '#26391a'); }
   else { grd.addColorStop(0, '#6d8340'); grd.addColorStop(1, '#3d5024'); }
   x.fillStyle = grd;
   if (kind === 'pine') {
@@ -2168,35 +2231,54 @@ function billboardSet(kind, transforms) {
   });
 }
 
-/* ---------- tree geometry ---------- */
+/* ---------- tree geometry: bark trunk + alpha branch cards ---------- */
+function cardGeo(w, h) { return new T.PlaneGeometry(w, h, 1, 1); }
+
 function treeParts(kind) {
-  const bark = MAT.treeBark || MAT.wood;
-  if (!MAT.treeLeaf) {
-    MAT.treeLeaf = new T.MeshStandardMaterial({ color: 0x3c5a2c, roughness: 0.98, metalness: 0.0 });
-    MAT.treeLeafOak = new T.MeshStandardMaterial({ color: 0x4c6b31, roughness: 0.98, metalness: 0.0 });
-  }
-  const leaf = kind === 'oak' ? (MAT.treeLeafOak || MAT.treeLeaf) : MAT.treeLeaf;
+  const bark = barkMat();
+  const leaf = leafMat(kind === 'oak' ? 'oak' : 'pine');
   if (kind === 'pine') {
-    return [
-      { geo: new T.CylinderGeometry(0.16, 0.30, 4.4, 6), mat: bark, m: new T.Matrix4().makeTranslation(0, 2.2, 0) },
-      { geo: new T.ConeGeometry(1.95, 5.6, 10), mat: leaf, m: new T.Matrix4().makeTranslation(0, 5.2, 0) },
-      { geo: new T.ConeGeometry(1.5, 4.8, 10), mat: leaf, m: new T.Matrix4().makeTranslation(0, 7.7, 0) },
-      { geo: new T.ConeGeometry(0.95, 3.8, 9), mat: leaf, m: new T.Matrix4().makeTranslation(0, 10.0, 0) }
-    ];
+    const parts = [{ geo: new T.CylinderGeometry(0.13, 0.34, 5.4, 6), mat: bark, m: new T.Matrix4().makeTranslation(0, 2.7, 0) }];
+    // four tiers of radial branch cards, narrowing to the top
+    const tiers = [[3.4, 4.4, 3.4], [2.8, 3.7, 5.6], [2.0, 3.0, 7.8], [1.15, 2.1, 9.6]];
+    tiers.forEach(([r, h, y], ti) => {
+      const n = ti < 2 ? 6 : 5;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + ti * 0.9;
+        const m = new T.Matrix4().makeTranslation(0, y, 0);
+        m.multiply(new T.Matrix4().makeRotationY(a));
+        m.multiply(new T.Matrix4().makeTranslation(0, 0, r * 0.35));
+        m.multiply(new T.Matrix4().makeRotationX(-0.30));
+        parts.push({ geo: cardGeo(r * 1.9, h), mat: leaf, m, shadow: false });
+      }
+    });
+    return parts;
   }
   if (kind === 'oak') {
-    return [
-      { geo: new T.CylinderGeometry(0.26, 0.46, 3.0, 7), mat: bark, m: new T.Matrix4().makeTranslation(0, 1.5, 0) },
-      { geo: new T.SphereGeometry(2.9, 9, 7), mat: leaf, m: new T.Matrix4().makeTranslation(0, 4.4, 0) },
-      { geo: new T.SphereGeometry(2.1, 8, 6), mat: leaf, m: new T.Matrix4().makeTranslation(-1.7, 3.6, 0.7) },
-      { geo: new T.SphereGeometry(2.0, 8, 6), mat: leaf, m: new T.Matrix4().makeTranslation(1.6, 3.9, -0.6) }
+    const parts = [
+      { geo: new T.CylinderGeometry(0.22, 0.44, 3.4, 7), mat: bark, m: new T.Matrix4().makeTranslation(0, 1.7, 0) },
+      { geo: new T.CylinderGeometry(0.09, 0.17, 2.2, 5), mat: bark, m: new T.Matrix4().compose(new T.Vector3(0.7, 3.6, 0.2), new T.Quaternion().setFromEuler(new T.Euler(0.25, 0, -0.55)), new T.Vector3(1, 1, 1)) },
+      { geo: new T.CylinderGeometry(0.08, 0.15, 2.0, 5), mat: bark, m: new T.Matrix4().compose(new T.Vector3(-0.6, 3.5, -0.3), new T.Quaternion().setFromEuler(new T.Euler(-0.2, 0, 0.6)), new T.Vector3(1, 1, 1)) }
     ];
+    const crown = [[0, 5.2, 0, 5.2, 4.4], [1.6, 4.3, 0.9, 3.6, 3.2], [-1.7, 4.4, -0.7, 3.6, 3.2], [0.3, 6.6, -1.2, 3.4, 3.0]];
+    crown.forEach(([x, y, z, w, h], ci) => {
+      for (let i = 0; i < 3; i++) {
+        const m = new T.Matrix4().makeTranslation(x, y, z);
+        m.multiply(new T.Matrix4().makeRotationY((i / 3) * Math.PI + ci * 0.7));
+        m.multiply(new T.Matrix4().makeRotationX(-0.12));
+        parts.push({ geo: cardGeo(w, h), mat: leaf, m, shadow: false });
+      }
+    });
+    return parts;
   }
-  return [
-    { geo: new T.SphereGeometry(1.0, 7, 5), mat: leaf, m: new T.Matrix4().makeTranslation(0, 0.85, 0) },
-    { geo: new T.SphereGeometry(0.72, 6, 5), mat: leaf, m: new T.Matrix4().makeTranslation(-0.75, 0.62, 0.25) },
-    { geo: new T.SphereGeometry(0.66, 6, 5), mat: leaf, m: new T.Matrix4().makeTranslation(0.7, 0.55, -0.3) }
-  ];
+  // bush: crossed cards on the ground
+  const parts = [];
+  for (let i = 0; i < 3; i++) {
+    const m = new T.Matrix4().makeTranslation(0, 0.75, 0);
+    m.multiply(new T.Matrix4().makeRotationY((i / 3) * Math.PI));
+    parts.push({ geo: cardGeo(2.1, 1.7), mat: leaf, m, shadow: false });
+  }
+  return parts;
 }
 
 /* ---------- slope helper ---------- */
@@ -2292,7 +2374,7 @@ function buildGrassPatch(cx, cz, radius, n) {
     }
     const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return t;
   })();
-  const mat = new T.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.35, side: T.DoubleSide, roughness: 1 });
+  const mat = new T.MeshStandardMaterial({ map: tex, color: 0x6f7f45, transparent: true, alphaTest: 0.35, side: T.DoubleSide, roughness: 1 });
   const geo = new T.PlaneGeometry(1, 1);
   const tr = [];
   for (let i = 0; i < n; i++) {
