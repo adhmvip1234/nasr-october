@@ -2990,6 +2990,158 @@ async function boot() {
 boot();
 </script>
 <script>/* ============================================================
+   coop.js — online co-op by room code.
+   Host creates a 4-character code, the friend types it and joins.
+   Data goes peer-to-peer over a WebRTC datachannel (PeerJS);
+   the public broker is used only to exchange the handshake.
+   Host is authoritative for the enemies.
+   ============================================================ */
+const COOP = (function () {
+  const S = { peer: null, conn: null, host: false, code: '', open: false,
+              avatar: null, err: '', sendT: 0, snapT: 0, gotT: 99, remote: null };
+  let ctx = null;
+  let statusCb = null;
+
+  function init(c, cb) { ctx = c; statusCb = cb || null; }
+  function status(msg) { S.err = msg; if (statusCb) statusCb(msg, S); }
+  function active() { return S.open; }
+  function isGuest() { return S.open && !S.host; }
+
+  function loadPeer() {
+    return new Promise((res, rej) => {
+      if (window.Peer) return res();
+      const s = document.createElement('script');
+      s.src = 'coop/peerjs.min.js';
+      s.onload = () => (window.Peer ? res() : rej(new Error('PeerJS missing')));
+      s.onerror = () => rej(new Error('coop/peerjs.min.js failed to load'));
+      document.head.appendChild(s);
+    });
+  }
+  function makeCode() {
+    const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let c = '';
+    for (let i = 0; i < 4; i++) c += A[Math.floor(Math.random() * A.length)];
+    return c;
+  }
+  function makeAvatar() {
+    if (S.avatar || !ctx || !ctx.scene) return;
+    const g = (typeof buildSoldier === 'function') ? buildSoldier({}) : new T.Group();
+    g.traverse(o => { o.frustumCulled = false; });
+    S.avatar = g;
+    g.visible = false;
+    ctx.scene.add(g);
+  }
+  function wire(conn) {
+    S.conn = conn;
+    conn.on('open', () => {
+      S.open = true;
+      makeAvatar();
+      status(S.host ? 'الغرفة ' + S.code + ' — اللاعب اتصل' : 'متصل بصاحب الغرفة');
+      if (S.host) send({ t: 'hi', code: S.code });
+    });
+    conn.on('data', d => onData(d));
+    conn.on('close', () => { S.open = false; status('انقطع الاتصال'); if (S.avatar) S.avatar.visible = false; });
+    conn.on('error', e => status('خطأ: ' + (e && e.type ? e.type : 'اتصال')));
+  }
+  function send(o) { if (S.conn && S.open) { try { S.conn.send(o); } catch (e) {} } }
+
+  function host() {
+    status('جاري إنشاء الغرفة…');
+    return loadPeer().then(() => new Promise((res, rej) => {
+      S.code = makeCode();
+      S.host = true;
+      const peer = new Peer('nasr-' + S.code, { debug: 0 });
+      S.peer = peer;
+      peer.on('open', () => { status('الغرفة ' + S.code + ' — استنى صاحبك يدخل الكود'); res(S.code); });
+      peer.on('connection', c => wire(c));
+      peer.on('error', e => {
+        const t = e && e.type ? e.type : 'error';
+        status(t === 'unavailable-id' ? 'الكود محجوز، جرّب تاني' : 'خطأ اتصال: ' + t);
+        rej(new Error(t));
+      });
+    }));
+  }
+  function join(code) {
+    code = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (code.length < 4) { status('الكود لازم 4 حروف'); return Promise.reject(new Error('short code')); }
+    status('جاري الاتصال بالغرفة ' + code + '…');
+    return loadPeer().then(() => new Promise((res, rej) => {
+      S.host = false;
+      S.code = code;
+      const peer = new Peer({ debug: 0 });
+      S.peer = peer;
+      peer.on('open', () => {
+        const c = peer.connect('nasr-' + code, { reliable: false });
+        wire(c);
+        res(code);
+      });
+      peer.on('error', e => {
+        const t = e && e.type ? e.type : 'error';
+        status(t === 'peer-unavailable' ? 'مفيش غرفة بالكود ده' : 'خطأ اتصال: ' + t);
+        rej(new Error(t));
+      });
+      setTimeout(() => { if (!S.open) status('مفيش رد من الغرفة — اتأكد من الكود'); }, 9000);
+    }));
+  }
+  function leave() {
+    if (S.conn) { try { S.conn.close(); } catch (e) {} }
+    if (S.peer) { try { S.peer.destroy(); } catch (e) {} }
+    S.peer = null; S.conn = null; S.open = false; S.host = false;
+    if (S.avatar) S.avatar.visible = false;
+    status('خرجت من الغرفة');
+  }
+
+  function onData(d) {
+    if (!d || !d.t) return;
+    if (d.t === 's') {
+      S.remote = d;
+      S.gotT = 0;
+      if (!S.avatar) makeAvatar();
+      if (S.avatar) {
+        S.avatar.visible = true;
+        S.avatar.position.set(d.p[0], d.p[1], d.p[2]);
+        S.avatar.rotation.y = d.y || 0;
+      }
+    } else if (d.t === 'f' && ctx && ctx.remoteShot) {
+      ctx.remoteShot(new T.Vector3(d.p[0], d.p[1], d.p[2]), new T.Vector3(d.d[0], d.d[1], d.d[2]));
+    } else if (d.t === 'e' && ctx && ctx.applyEnemies) {
+      ctx.applyEnemies(d.l);
+    } else if (d.t === 'hit' && S.host && ctx && ctx.damageEnemy) {
+      ctx.damageEnemy(d.i, d.dmg);
+    }
+  }
+
+  function tick(dt) {
+    if (!S.open) return;
+    S.gotT += dt;
+    if (S.avatar && S.gotT > 2.5) S.avatar.visible = false;
+    S.sendT += dt;
+    if (S.sendT >= 1 / 12 && ctx) {
+      S.sendT = 0;
+      const P = ctx.P;
+      send({ t: 's', p: [+P.x.toFixed(2), +P.y.toFixed(2), +P.z.toFixed(2)],
+             y: +(ctx.yaw() || 0).toFixed(2), h: Math.round(P.hp) });
+    }
+    if (S.host && S.snapT !== undefined) {
+      S.snapT += dt;
+      if (S.snapT >= 1 / 8 && ctx && ctx.enemySnapshot) {
+        S.snapT = 0;
+        send({ t: 'e', l: ctx.enemySnapshot() });
+      }
+    }
+  }
+  function shotEvent(from, dir) {
+    if (!S.open) return;
+    send({ t: 'f', p: [+from.x.toFixed(2), +from.y.toFixed(2), +from.z.toFixed(2)],
+           d: [+dir.x.toFixed(3), +dir.y.toFixed(3), +dir.z.toFixed(3)] });
+  }
+  function hitEvent(i, dmg) { if (S.open && !S.host) send({ t: 'hit', i, dmg }); }
+
+  return { init, host, join, leave, tick, active, isGuest, shotEvent, hitEvent, state: S };
+})();
+window.COOP = COOP;
+</script>
+<script>/* ============================================================
    fps.js — first person layer: player, weapon viewmodel, enemies, HUD
    Runs on top of app.js: app.js hands the frame to __FPS_UPDATE.
    ============================================================ */
@@ -3061,6 +3213,16 @@ boot();
     #hud #bJump{right:126px;bottom:64px;width:62px;height:62px}
     #hud #bCrouch{right:26px;bottom:200px;width:62px;height:62px}
     #hud #bReload{right:200px;bottom:96px;width:56px;height:56px;font-size:11px}
+    #coopBtn{position:fixed;left:12px;top:96px;z-index:16;background:rgba(8,10,8,.72);color:#f0e6cf;border:1px solid rgba(227,176,75,.45);border-radius:6px;padding:7px 11px;font-size:12px;font-family:inherit;cursor:pointer}
+    #coopPanel{position:fixed;inset:0;z-index:30;display:none;align-items:center;justify-content:center;background:rgba(4,6,4,.78)}
+    #coopPanel .box{width:min(320px,86vw);background:#11140f;border:1px solid rgba(227,176,75,.4);border-radius:10px;padding:16px;color:#efe6d2;font-family:inherit;direction:rtl}
+    #coopPanel h3{margin:0 0 10px;font-size:15px;color:#e3b04b;font-weight:600}
+    #coopPanel p{margin:0 0 10px;font-size:12px;line-height:1.8;color:#cbc2ae}
+    #coopPanel input{width:100%;box-sizing:border-box;padding:9px;border-radius:6px;border:1px solid #3a3a30;background:#1b1e17;color:#fff;font-size:16px;text-align:center;letter-spacing:4px;text-transform:uppercase;font-family:inherit}
+    #coopPanel button{width:100%;margin-top:8px;padding:10px;border-radius:6px;border:1px solid rgba(227,176,75,.5);background:#22271c;color:#f0e6cf;font-size:13px;font-family:inherit;cursor:pointer}
+    #coopPanel button.primary{background:#4a3a12;border-color:#e3b04b}
+    #coopPanel .code{font-size:26px;letter-spacing:6px;color:#ffd77a;text-align:center;margin:6px 0 10px}
+    #coopPanel #coopStat{font-size:12px;color:#9fd08a;min-height:18px;margin-top:8px;text-align:center}
     `;
     document.head.appendChild(css);
     const d = document.createElement('div');
@@ -3079,6 +3241,19 @@ boot();
       <div class="tbtn" id="bReload">تعبئة</div>
       <div class="tbtn" id="bSwap">RPG</div>
       <div class="tbtn" id="bEnter">دبابة</div>
+      <div id="coopBtn">أونلاين</div>
+      <div id="coopPanel">
+        <div class="box">
+          <h3>لعب مشترك بالكود</h3>
+          <p>اعمل غرفة وابعت الكود لصاحبك، أو اكتب كود الغرفة اللي وصلك.</p>
+          <div class="code" id="coopCode"></div>
+          <button class="primary" id="coopHost">اعمل غرفة</button>
+          <input id="coopInput" maxlength="4" placeholder="CODE" inputmode="latin">
+          <button id="coopJoin">انضم بالكود</button>
+          <button id="coopLeave">اقفل</button>
+          <div id="coopStat"></div>
+        </div>
+      </div>
     `;
     document.body.appendChild(d);
     const h2 = document.createElement('div');
@@ -3404,6 +3579,7 @@ boot();
     scene.add(mesh);
     const vel = dir.clone().multiplyScalar(62);
     ROCKETS.push({ mesh, dir: dir.clone(), vel, speed: 62, radius: 8.5, dmg: 140, t: 0, smokeT: 0 });
+    if (typeof COOP !== 'undefined') COOP.shotEvent(from, dir);
     // launch backblast
     for (let i = 0; i < 4; i++) {
       smokeAt(from.clone().addScaledVector(dir, -0.35).add(new T.Vector3(rand(-0.3, 0.3), rand(-0.35, 0.1), rand(-0.3, 0.3))), rand(0.22, 0.38), rand(0.7, 1.1));
@@ -3655,6 +3831,7 @@ boot();
     dir.normalize();
     const from = camera.getWorldPosition(new T.Vector3());
     muzzle.getWorldPosition(tmpV);
+    if (typeof COOP !== 'undefined') COOP.shotEvent(from, dir);
     // enemies first
     let best = null, bestT = 1e9;
     E.forEach(e => {
@@ -3671,6 +3848,7 @@ boot();
     if (best) {
       const hitPt = from.clone().addScaledVector(dir, bestT);
       best.hp -= 42;
+      if (typeof COOP !== 'undefined' && COOP.isGuest()) COOP.hitEvent(E.indexOf(best), 42);
       best.state = 'shoot'; best.t = 0;
       tracer(tmpV, hitPt, 0xffe9a8);
       puffAt(hitPt);
@@ -3774,6 +3952,28 @@ boot();
     bind('bReload', reload);
     bind('bSwap', swapWeapon);
     bind('bEnter', toggleVehicle);
+    const cBtn = document.getElementById('coopBtn');
+    const cPanel = document.getElementById('coopPanel');
+    if (cBtn && cPanel) {
+      cBtn.onclick = () => { cPanel.style.display = 'flex'; };
+      const hostB = document.getElementById('coopHost');
+      const joinB = document.getElementById('coopJoin');
+      const leaveB = document.getElementById('coopLeave');
+      const codeEl = document.getElementById('coopCode');
+      if (hostB) hostB.onclick = () => {
+        if (typeof COOP === 'undefined') return;
+        COOP.host().then(code => { if (codeEl) codeEl.textContent = code; }).catch(() => {});
+      };
+      if (joinB) joinB.onclick = () => {
+        if (typeof COOP === 'undefined') return;
+        const inp = document.getElementById('coopInput');
+        COOP.join(inp ? inp.value : '').then(code => { if (codeEl) codeEl.textContent = code; }).catch(() => {});
+      };
+      if (leaveB) leaveB.onclick = () => {
+        if (typeof COOP !== 'undefined') COOP.leave();
+        cPanel.style.display = 'none';
+      };
+    }
     addEventListener('keydown', ev => { if (ev.code === 'KeyE') toggleVehicle(); });
     addEventListener('keydown', ev => { if (ev.code === 'Digit2' || ev.code === 'KeyG') swapWeapon(); });
   }
@@ -3891,7 +4091,9 @@ boot();
   /* ---------- enemy AI ---------- */
   function updateEnemies(dt) {
     const pp = new T.Vector3(P.x, P.y, P.z);
+    const guestMode = (typeof COOP !== 'undefined' && COOP.isGuest());
     E.forEach(e => {
+      if (guestMode) return;
       if (e.dead) return;
       const ep = e.mesh.position;
       const d = Math.hypot(ep.x - P.x, ep.z - P.z);
@@ -3992,6 +4194,7 @@ boot();
     updateWeapon(dt);
     updateEnemies(dt);
     updateRockets(dt);
+    if (typeof COOP !== 'undefined' && COOP.active()) COOP.tick(dt);
     if (!VEH.in && !HELI.in) updateCrosshair();
     if (promptEl) {
       const show = (!VEH.in && !HELI.in) ? (inHeliRange() ? 'heli' : (inTankRange() ? 'tank' : '')) : '';
@@ -4004,6 +4207,32 @@ boot();
   function start() {
     if (started) return;
     started = true;
+    if (typeof COOP !== 'undefined') COOP.init({
+      scene,
+      P,
+      yaw: () => look.yaw,
+      remoteShot: (from, dir) => {
+        if (typeof AUDIO !== 'undefined') AUDIO.shot(0, 0);
+        tracer(from, from.clone().addScaledVector(dir, 90), 0xffd27a);
+      },
+      enemySnapshot: () => E.slice(0, 40).map((e, i) => [i, +e.mesh.position.x.toFixed(1), +e.mesh.position.z.toFixed(1), e.dead ? 0 : Math.max(0, Math.round(e.hp))]),
+      applyEnemies: list => {
+        list.forEach(([i, x, z, hp]) => {
+          const e = E[i];
+          if (!e) return;
+          e.mesh.position.x = x; e.mesh.position.z = z;
+          e.mesh.position.y = terrainHeight(x, z);
+          if (hp <= 0 && !e.dead) { killEnemy(e); return; }
+          e.hp = hp;
+        });
+      },
+      damageEnemy: (i, dmg) => {
+        const e = E[i];
+        if (!e || e.dead) return;
+        e.hp -= dmg;
+        if (e.hp <= 0) killEnemy(e);
+      }
+    }, (msg, st) => { const el = document.getElementById('coopStat'); if (el) el.textContent = msg; });
     // player start: standing in the staging area, facing the canal
     const shot = new URLSearchParams(location.search).get('shot');
     if (shot && shot !== 'fps' && shot !== 'fps2') { started = true; return; }   // world-only frames
