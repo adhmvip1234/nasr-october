@@ -2405,39 +2405,35 @@ function buildVegetation(style, q) {
 
 /* ---------- grass tufts near the player start ---------- */
 function buildGrassPatch(cx, cz, radius, n) {
-  const tex = (function () {
-    const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-    const x = c.getContext('2d');
-    x.clearRect(0, 0, 64, 64);
-    for (let i = 0; i < 26; i++) {
-      const gx = 6 + Math.random() * 52;
-      x.strokeStyle = 'rgba(' + (86 + Math.random() * 40 | 0) + ',' + (120 + Math.random() * 50 | 0) + ',' + (52 + Math.random() * 30 | 0) + ',1)';
-      x.lineWidth = 1 + Math.random() * 1.6;
-      x.beginPath(); x.moveTo(gx, 64); x.quadraticCurveTo(gx + rand(-8, 8), 34, gx + rand(-14, 14), rand(4, 22)); x.stroke();
-    }
-    const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return t;
-  })();
-  const mat = new T.MeshStandardMaterial({ map: tex, color: 0x6f7f45, transparent: true, alphaTest: 0.35, side: T.DoubleSide, roughness: 1 });
-  const geo = new T.PlaneGeometry(1, 1);
+  // real baked grass clump card (Poly Haven grass, cropped to one tuft)
+  const mat = new T.MeshStandardMaterial({
+    color: 0x6f7f4a, transparent: true, alphaTest: 0.42, side: T.DoubleSide, roughness: 1
+  });
   const tr = [];
   for (let i = 0; i < n; i++) {
     const x = cx + rand(-radius, radius), z = cz + rand(-radius, radius);
     if ((typeof trackInfo === 'function') && trackInfo(x, z) < 4) continue;
     const s = slopeAt(x, z);
     if (s > 0.7) continue;
-    const sc = rand(0.5, 1.1);
+    const sc = rand(0.9, 1.9);
     const q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), rand(0, 6.28));
-    tr.push(new T.Matrix4().compose(new T.Vector3(x, terrainHeight(x, z) + sc * 0.42, z), q, new T.Vector3(sc, sc, sc)));
+    tr.push(new T.Matrix4().compose(new T.Vector3(x, terrainHeight(x, z) + sc * 0.24, z), q, new T.Vector3(sc, sc, sc)));
   }
   if (!tr.length) return 0;
-  [0, Math.PI / 2].forEach(a => {
-    const g = new T.PlaneGeometry(1, 1);
-    if (a) g.rotateY(a);
-    const im = new T.InstancedMesh(g, mat, tr.length);
-    tr.forEach((m, i) => im.setMatrixAt(i, m));
-    im.instanceMatrix.needsUpdate = true;
-    im.frustumCulled = false;
-    scene.add(im);
+  const loader = new T.TextureLoader();
+  loader.load('tex/grass_tuft.png', tex => {
+    tex.colorSpace = T.SRGBColorSpace;
+    tex.anisotropy = 4;
+    mat.map = tex; mat.needsUpdate = true;
+    [0, Math.PI / 2].forEach(a => {
+      const g = new T.PlaneGeometry(1, 0.5);
+      if (a) g.rotateY(a);
+      const im = new T.InstancedMesh(g, mat, tr.length);
+      tr.forEach((m, i) => im.setMatrixAt(i, m));
+      im.instanceMatrix.needsUpdate = true;
+      im.frustumCulled = false;
+      scene.add(im);
+    });
   });
   return tr.length;
 }
@@ -2826,7 +2822,7 @@ function build() {
   }
   const veg = buildVegetation(style, q);
   placeMilitary(style, q);
-  if (q.props >= 0.6) buildGrassPatch(40, 130, 70, Math.round(700 * q.props));
+  if (q.props >= 0.6) { buildGrassPatch(40, 130, 70, Math.round(1500 * q.props)); buildGrassPatch(2, 96, 26, Math.round(500 * q.props)); }
   window.__VEG_STATS = veg;
   const PRESETS = {
     aerial: [[-60, 1000, 470], Math.PI - 0.02, -0.42],
