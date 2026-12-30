@@ -2502,6 +2502,33 @@ function placeMilitary(style, q) {
       });
     }).catch(() => {});
   }
+  // real rock hill (Trellis terrain_patch.glb) - one landmark, base skirt buried
+  if (typeof GLB !== 'undefined') {
+    GLB.load('models/terrain_patch.glb').then(w => {
+      if (!w) return;
+      let best = null;
+      for (let i = 0; i < 700; i++) {
+        // forward cone from the spawn (player faces -Z), 110-170 m out
+        const a = -Math.PI / 2 + rand(-1.0, 1.0), d = rand(110, 170);
+        const x = Math.cos(a) * d, z = 96 + Math.sin(a) * d;
+        if (trackInfo(x, z) < 40) continue;
+        let s = 0;
+        for (let k = 0; k < 7; k++) s += slopeAt(x + rand(-16, 16), z + rand(-16, 16));
+        if (!best || s < best.s) best = { x, z, s };
+      }
+      if (!best) return;
+      const m = w.clone();
+      GLB.fit(m, 72);
+      const bb = new T.Box3().setFromObject(m);
+      const sink = 8.5;
+      m.position.set(best.x, terrainHeight(best.x, best.z) - sink - bb.min.y, best.z);
+      m.rotation.y = rand(0, 6.28);
+      m.traverse(o => { o.frustumCulled = false; });
+      scene.add(m);
+      window.__HILL = { x: +best.x.toFixed(1), z: +best.z.toFixed(1), y: +m.position.y.toFixed(1) };
+    }).catch(() => {});
+  }
+
   const truck = buildTruck(MAT.paintSoviet);
   truck.position.set(74, terrainHeight(74, 74), 74);
   truck.rotation.y = -0.5;
