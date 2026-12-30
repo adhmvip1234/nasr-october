@@ -2407,7 +2407,7 @@ function buildVegetation(style, q) {
 function buildGrassPatch(cx, cz, radius, n) {
   // real baked grass clump card (Poly Haven grass, cropped to one tuft)
   const mat = new T.MeshStandardMaterial({
-    color: 0x6f7f4a, transparent: true, alphaTest: 0.42, side: T.DoubleSide, roughness: 1
+    color: 0xffffff, transparent: true, alphaTest: 0.42, side: T.DoubleSide, roughness: 1
   });
   const tr = [];
   for (let i = 0; i < n; i++) {
