@@ -3352,6 +3352,41 @@ boot();
   const ROCKETS = [];
   window.__ROCKETS = ROCKETS;
   let rpgVm = null;
+  /* ---------- rocket smoke trail ---------- */
+  const SMOKE = [];
+  let smokeTex = null;
+  function initSmoke() {
+    if (smokeTex) return;
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+    gr.addColorStop(0, 'rgba(255,255,255,0.95)');
+    gr.addColorStop(0.5, 'rgba(228,226,220,0.42)');
+    gr.addColorStop(1, 'rgba(205,203,196,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    smokeTex = new T.CanvasTexture(c);
+    if (T.SRGBColorSpace) smokeTex.colorSpace = T.SRGBColorSpace;
+    for (let i = 0; i < 120; i++) {
+      const sp = new T.Sprite(new T.SpriteMaterial({ map: smokeTex, transparent: true, depthWrite: false, opacity: 0, color: 0xbfbdb6 }));
+      sp.visible = false;
+      sp.scale.setScalar(1);
+      scene.add(sp);
+      SMOKE.push({ sp, t: 0, life: 1.7, base: 0.6, rise: 0.4 });
+    }
+  }
+  function smokeAt(p, size, life) {
+    initSmoke();
+    const o = SMOKE.find(x => x.t <= 0) || SMOKE[0];
+    o.sp.position.copy(p);
+    o.sp.visible = true;
+    o.t = life || 1.7;
+    o.life = o.t;
+    o.base = size || 0.6;
+    o.sp.scale.setScalar(o.base);
+    o.sp.material.opacity = 0.40;
+    o.rise = rand(0.25, 0.85);
+    return o;
+  }
   function fireRocket() {
     if (!P.alive || W.rocketT > 0) return;
     if (W.rockets <= 0) { if (typeof AUDIO !== 'undefined') AUDIO.click(0); return; }
@@ -3367,7 +3402,12 @@ boot();
     mesh.position.copy(from);
     mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir.clone());
     scene.add(mesh);
-    ROCKETS.push({ mesh, dir: dir.clone(), speed: 62, radius: 8.5, dmg: 140, t: 0 });
+    const vel = dir.clone().multiplyScalar(62);
+    ROCKETS.push({ mesh, dir: dir.clone(), vel, speed: 62, radius: 8.5, dmg: 140, t: 0, smokeT: 0 });
+    // launch backblast
+    for (let i = 0; i < 4; i++) {
+      smokeAt(from.clone().addScaledVector(dir, -0.35).add(new T.Vector3(rand(-0.3, 0.3), rand(-0.35, 0.1), rand(-0.3, 0.3))), rand(0.22, 0.38), rand(0.7, 1.1));
+    }
     updateAmmoHud();
   }
   function blastAt(pt, radius, dmg) {
@@ -3391,8 +3431,21 @@ boot();
     W.rocketT = Math.max(0, W.rocketT - dt);
     for (let i = ROCKETS.length - 1; i >= 0; i--) {
       const r = ROCKETS[i];
-      r.mesh.position.addScaledVector(r.dir, (r.speed || 62) * dt);
+      if (r.vel) {
+        r.vel.y -= 6.0 * dt;                       // gravity arc
+        r.mesh.position.addScaledVector(r.vel, dt);
+        r.dir.copy(r.vel).normalize();
+        r.mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), r.dir);
+      } else {
+        r.mesh.position.addScaledVector(r.dir, (r.speed || 62) * dt);
+      }
       r.t += dt;
+      // smoke trail along the flight path
+      r.smokeT = (r.smokeT || 0) + dt;
+      while (r.smokeT > 0.018) {
+        r.smokeT -= 0.018;
+        smokeAt(r.mesh.position.clone().add(new T.Vector3(rand(-0.1, 0.1), rand(-0.1, 0.1), rand(-0.1, 0.1))), rand(0.24, 0.42), rand(1.0, 1.7));
+      }
       const p = r.mesh.position;
       let hit = false;
       if (terrainHeight(p.x, p.z) > p.y) hit = true;
@@ -3898,6 +3951,16 @@ boot();
         o.t -= dt;
         o.sp.material.opacity = Math.max(0, o.t / 0.5) * 0.85;
         o.sp.scale.setScalar(1.2 + (0.5 - o.t) * 2.4);
+        if (o.t <= 0) o.sp.visible = false;
+      }
+    });
+    SMOKE.forEach(o => {
+      if (o.t > 0) {
+        o.t -= dt;
+        const k = 1 - Math.max(0, o.t) / o.life;
+        o.sp.scale.setScalar(o.base * (1 + k * 2.4));
+        o.sp.position.y += o.rise * dt;
+        o.sp.material.opacity = Math.max(0, 0.40 * (1 - k * k));
         if (o.t <= 0) o.sp.visible = false;
       }
     });
