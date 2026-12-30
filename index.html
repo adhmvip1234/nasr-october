@@ -3219,7 +3219,7 @@ boot();
 
   function spawnHeli() {
     const g = new T.Group();
-    g.position.set(11, terrainHeight(11, 108) + 1.1, 108);
+    g.position.set(26, terrainHeight(26, 116) + 2.85, 116);
     HELI.yaw = Math.PI;
     g.rotation.y = HELI.yaw;
     scene.add(g);
@@ -3230,20 +3230,15 @@ boot();
     g.add(body);
     HELI.body = body;
     // rotors are drawn by hand: the delivered mesh has no main blades or full tail
-    const disc = new T.Mesh(new T.CircleGeometry(5.6, 26),
-      new T.MeshBasicMaterial({ color: 0x16180f, transparent: true, opacity: 0.34, side: T.DoubleSide, depthWrite: false }));
-    disc.rotation.x = -Math.PI / 2; disc.position.y = 3.0; g.add(disc); HELI.rotor = disc;
-    const hub = new T.Mesh(new T.CylinderGeometry(0.26, 0.3, 0.55, 8),
-      new T.MeshStandardMaterial({ color: 0x2b2d26, roughness: 0.8 }));
-    hub.position.y = 3.02; g.add(hub);
-    const tail = new T.Mesh(new T.CircleGeometry(1.2, 16),
-      new T.MeshBasicMaterial({ color: 0x16180f, transparent: true, opacity: 0.3, side: T.DoubleSide, depthWrite: false }));
-    tail.position.set(0, 1.7, 7.0); tail.rotation.y = Math.PI / 2; g.add(tail); HELI.tail = tail;
+    // the mesh carries its own blades; a faint spinning disc over them reads as rotation
+    const disc = new T.Mesh(new T.CircleGeometry(6.6, 30),
+      new T.MeshBasicMaterial({ color: 0x14160e, transparent: true, opacity: 0.16, side: T.DoubleSide, depthWrite: false }));
+    disc.rotation.x = -Math.PI / 2; disc.position.y = 2.5; g.add(disc); HELI.rotor = disc;
     if (GLBP.heli) GLBP.heli.then(w => {
       if (!w) return;
       const m = w.clone();
-      GLB.fit(m, 16.0);   // AH-64 is 17.7 m nose to tail; the mesh arrives +Y up, nose +Z
-      m.position.y = 1.45;
+      GLB.fit(m, 17.7);   // real AH-64 length; mesh is +Y up, nose +Z, no rotation needed
+      m.position.y = 0;
       m.traverse(o => { o.frustumCulled = false; });
       g.remove(body);
       g.add(m);
@@ -3312,15 +3307,14 @@ boot();
     const fx = Math.sin(HELI.yaw), fz = Math.cos(HELI.yaw);
     g.position.x += fx * HELI.spd * dt;
     g.position.z += fz * HELI.spd * dt;
-    const ground = terrainHeight(g.position.x, g.position.z) + 1.1;
+    const ground = terrainHeight(g.position.x, g.position.z) + 2.85;
     g.position.y = Math.max(ground, g.position.y + HELI.climb * dt);
     g.position.x = Math.max(-880, Math.min(880, g.position.x));
     g.position.z = Math.max(-880, Math.min(880, g.position.z));
     // attitude: nose follows the aim, rotor tilts with speed
     g.rotation.x = -look.pitch * 0.55;
     g.rotation.z = -steer * 0.12 - HELI.spd * 0.004;
-    if (HELI.rotor) { HELI.rotor.rotation.z += dt * 26; HELI.rotor.material.opacity = 0.22 + Math.abs(Math.sin(HELI.t * 9)) * 0.14; }
-    if (HELI.tail) HELI.tail.rotation.x += dt * 40;
+    if (HELI.rotor) { HELI.rotor.rotation.z += dt * 26; HELI.rotor.material.opacity = 0.10 + Math.abs(Math.sin(HELI.t * 9)) * 0.10; }
     const camP = new T.Vector3(
       g.position.x + fx * 1.5,
       g.position.y + 2.6,
@@ -3328,7 +3322,7 @@ boot();
     camera.position.copy(camP);
     const cp = Math.cos(look.pitch);
     camera.lookAt(camP.clone().add(new T.Vector3(fx * cp, Math.sin(look.pitch), fz * cp)));
-    if (hud) hud.mode.textContent = 'AH-64 · ' + Math.round(g.position.y - ground + 1) + ' م';
+    if (hud) hud.mode.textContent = 'AH-64 · ' + Math.max(0, Math.round(g.position.y - ground)) + ' م';
   }
 
   /* ---------- rocket projectile ---------- */
